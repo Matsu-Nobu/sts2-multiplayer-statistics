@@ -33,3 +33,6 @@ backend/internal/static/dist/*
 # --- macOS / Editor ---
 .DS_Store
 *.swp
+
+# 評価サーバーは別のアプリ (evaluator/fly.toml)。モデルが数百 MB あり、本体のビルドには要らない
+evaluator/
