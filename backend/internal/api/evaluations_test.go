@@ -159,3 +159,55 @@ func TestGetSession_CardRewardEvaluations(t *testing.T) {
 		}
 	})
 }
+
+func TestEvaluatePendingCardRewards(t *testing.T) {
+	t.Run("評価が欠けたセッションだけを評価し、評価済みのセッションは送らない", func(t *testing.T) {
+		srv, st := newTestServer(t)
+		ev := &fakeEvaluator{}
+		srv.Evaluator = ev
+		done, doneToken := createSession(t, srv)
+		postEventsAndWait(t, srv, done, doneToken, offeredEvent("done-a"))
+		ev.fail = true
+		pending, pendingToken := createSession(t, srv)
+		postEventsAndWait(t, srv, pending, pendingToken, offeredEvent("pending-a"), offeredEvent("pending-b"))
+		ev.fail = false
+		ev.calls = nil
+
+		n, err := srv.EvaluatePendingCardRewards(t.Context())
+
+		if err != nil || n != 1 {
+			t.Fatalf("sessions=%d err=%v", n, err)
+		}
+		if len(ev.calls) != 1 || len(ev.calls[0]) != 2 {
+			t.Fatalf("calls = %v", ev.calls)
+		}
+		if got := evaluationStatuses(t, st); len(got) != 3 {
+			t.Fatalf("evaluations = %v", got)
+		}
+	})
+
+	t.Run("評価が欠けたセッションが無ければ評価サーバーを呼ばない", func(t *testing.T) {
+		srv, _ := newTestServer(t)
+		ev := &fakeEvaluator{}
+		srv.Evaluator = ev
+		id, token := createSession(t, srv)
+		postEventsAndWait(t, srv, id, token, offeredEvent("a"))
+		ev.calls = nil
+
+		n, err := srv.EvaluatePendingCardRewards(t.Context())
+
+		if err != nil || n != 0 || len(ev.calls) != 0 {
+			t.Fatalf("sessions=%d err=%v calls=%v", n, err, ev.calls)
+		}
+	})
+
+	t.Run("評価サーバーが設定されていなければ何もしない", func(t *testing.T) {
+		srv, _ := newTestServer(t)
+
+		n, err := srv.EvaluatePendingCardRewards(t.Context())
+
+		if err != nil || n != 0 {
+			t.Fatalf("sessions=%d err=%v", n, err)
+		}
+	})
+}

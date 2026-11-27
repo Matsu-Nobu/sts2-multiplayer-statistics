@@ -194,29 +194,51 @@ func (s *Server) evaluateCardRewards(sessionID string) {
 	s.warming.Add(1)
 	go func() {
 		defer s.warming.Done()
-		mu, _ := s.evaluating.LoadOrStore(sessionID, &sync.Mutex{})
-		mu.(*sync.Mutex).Lock()
-		defer mu.(*sync.Mutex).Unlock()
-		// 評価サーバーは止まっていると起動から始めるので、モデルの読み込みを含めて待つ
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		gameVersion, offers, err := s.Store.CardRewardOffers(ctx, sessionID)
-		if err != nil {
-			slog.Error("list card rewards to evaluate", "session", sessionID, "err", err)
-			return
-		}
-		if len(offers) == 0 {
-			return
-		}
-		evals, err := s.Evaluator.Evaluate(ctx, gameVersion, offers)
-		if err != nil {
-			slog.Error("evaluate card rewards", "session", sessionID, "events", len(offers), "err", err)
-			return
-		}
-		if err := s.Store.InsertCardRewardEvaluations(ctx, evals, s.now()); err != nil {
-			slog.Error("store card reward evaluations", "session", sessionID, "err", err)
-		}
+		s.evaluateSession(sessionID)
 	}()
+}
+
+// EvaluatePendingCardRewards は、評価していない card_reward_offered が残っているセッションを 1 つずつ評価する
+// (docs/spec/card-evaluation.md「評価の流れ」)。サーバーの起動時に呼ぶ。
+// 評価サーバーは 1 台なので、セッションを並べて同時に送らず、前のセッションを評価し終えてから次を送る。
+func (s *Server) EvaluatePendingCardRewards(ctx context.Context) (sessions int, err error) {
+	if s.Evaluator == nil {
+		return 0, nil
+	}
+	ids, err := s.Store.SessionsWithPendingCardRewards(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		s.evaluateSession(id)
+	}
+	return len(ids), nil
+}
+
+// evaluateSession は、セッションの評価していない card_reward_offered を評価して保存する。失敗はログに書いて戻る。
+func (s *Server) evaluateSession(sessionID string) {
+	mu, _ := s.evaluating.LoadOrStore(sessionID, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	// 評価サーバーは止まっていると起動から始めるので、モデルの読み込みを含めて待つ
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	gameVersion, offers, err := s.Store.CardRewardOffers(ctx, sessionID)
+	if err != nil {
+		slog.Error("list card rewards to evaluate", "session", sessionID, "err", err)
+		return
+	}
+	if len(offers) == 0 {
+		return
+	}
+	evals, err := s.Evaluator.Evaluate(ctx, gameVersion, offers)
+	if err != nil {
+		slog.Error("evaluate card rewards", "session", sessionID, "events", len(offers), "err", err)
+		return
+	}
+	if err := s.Store.InsertCardRewardEvaluations(ctx, evals, s.now()); err != nil {
+		slog.Error("store card reward evaluations", "session", sessionID, "err", err)
+	}
 }
 
 // applyRunEnd はセッションに結果を記録し、記録できたら true を返す。
