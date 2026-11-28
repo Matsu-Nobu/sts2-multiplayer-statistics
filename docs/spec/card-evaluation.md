@@ -20,6 +20,7 @@ backend はこれらのランでは評価サーバーを呼ばず、`card_reward
 マルチプレイでは、ホストの mod が全員分の `card_reward_offered` を送るので、ほかのプレイヤーが mod を入れていなくても評価できる。
 
 評価サーバーへの送信が失敗したら、backend はログに書き、そのセッションの次の `card_reward_offered` を受け取ったときに送り直す。
+backend は起動したときにも、評価していない `card_reward_offered` が残っているセッションを探し、1 つずつ評価し直す。終わったゲームには次の `card_reward_offered` が届かないので、起動時に評価し直さないと、評価が欠けたまま残る。
 評価の失敗は、mod からの event の保存には影響しない。
 環境変数 `EVALUATOR_URL` が空なら、backend は評価をしない。
 

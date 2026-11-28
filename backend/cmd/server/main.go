@@ -81,6 +81,17 @@ func main() {
 		slog.Info("game summaries warmed", "built", n, "elapsed", time.Since(start))
 	}()
 
+	// 終わったゲームには次の card_reward_offered が届かないので、評価に失敗したまま残ったものを起動時に評価し直す
+	go func() {
+		start := time.Now()
+		n, err := srv.EvaluatePendingCardRewards(context.Background())
+		if err != nil {
+			slog.Error("evaluate pending card rewards", "err", err)
+			return
+		}
+		slog.Info("pending card rewards evaluated", "sessions", n, "elapsed", time.Since(start))
+	}()
+
 	go func() {
 		slog.Info("server starting", "addr", addr, "db", dbPath, "base_url", baseURL)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

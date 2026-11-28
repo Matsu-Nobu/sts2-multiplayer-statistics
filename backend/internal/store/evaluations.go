@@ -173,3 +173,27 @@ func (s *Store) ListCardRewardEvaluations(ctx context.Context, sessionID string)
 	}
 	return out, rows.Err()
 }
+
+// SessionsWithPendingCardRewards は、評価していない card_reward_offered が残っているセッションを、作った順に返す。
+func (s *Store) SessionsWithPendingCardRewards(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT s.id FROM sessions s
+		WHERE EXISTS (
+			SELECT 1 FROM events e
+			LEFT JOIN card_reward_evaluations c ON c.event_id = e.id
+			WHERE e.session_id = s.id AND e.event_type = 'card_reward_offered' AND c.event_id IS NULL)
+		ORDER BY s.created_at, s.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
