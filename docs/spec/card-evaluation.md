@@ -42,6 +42,7 @@ backend は起動したときにも、評価していないこれらの event �
 
 `events` は 1 つのセッションの `card_reward_offered`・`event_options_offered`・`shop_offered` を保存した順に並べたもの。`id` は backend の `events.id`。
 `event_type` が無い event は、`card_reward_offered` として評価する。
+評価サーバーは、モデルの読み込みを減らすため、event をキャラクターごとにまとめて評価する。同じプレイヤーの event は届いた順のまま評価し、結果は `events` の順に返す。
 評価サーバーは、同じプレイヤーの同じ階で先に開いたカード報酬を、後のカード報酬の評価の入力から外す。
 AlphaDefect は、開いて取らずに閉じたカード報酬を、同じ報酬画面のほかの判断の入力に含めずに学習しているためである。
 

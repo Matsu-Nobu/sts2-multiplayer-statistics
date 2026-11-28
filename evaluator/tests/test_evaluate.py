@@ -170,6 +170,15 @@ class EvaluateTest(unittest.TestCase):
         [r] = self.evaluator.evaluate(VERSION, [{**event(payload), "event_type": "shop_offered"}])
         self.assertEqual(r["status"], UNKNOWN_CARD)
 
+    def test_characters_interleaved(self):
+        # マルチプレイでは全員分の event が交互に届く。評価はキャラクターごとにまとめて行うが、結果は届いた順に返す
+        fool_a, fool_b = event(GAME_EVENT["payload"], 1), event(GAME_EVENT["payload"], 3, floor=3)
+        defect = options_event(ANCIENT_PAYLOAD, 2)
+        results = self.evaluator.evaluate(VERSION, [fool_a, defect, fool_b])
+        self.assertEqual([r["id"] for r in results], [1, 2, 3])
+        self.assertEqual([r["model"] for r in results], ["fool_ema_v24181", "student_e_v165018", "fool_ema_v24181"])
+        self.assertEqual(results[0], self.evaluator.evaluate(VERSION, [fool_a])[0])
+
     def test_unknown_event_type(self):
         [r] = self.evaluator.evaluate(VERSION, [{**event(GAME_EVENT["payload"]), "event_type": "rest_site_offered"}])
         self.assertEqual(r, {"id": 1, "status": INVALID_PAYLOAD})
