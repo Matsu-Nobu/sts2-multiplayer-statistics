@@ -106,6 +106,7 @@ internal static class Lifecycle
                 if (ModEntry.SessionStore != null) SessionManager.MarkRunStartEmitted(ModEntry.SessionStore);
             }
 
+            FloorRecorder.EmitPreviousFinal(runState);
             FloorRecorder.EmitLive(runState);
             CatalogDumper.DumpOnce();
         }

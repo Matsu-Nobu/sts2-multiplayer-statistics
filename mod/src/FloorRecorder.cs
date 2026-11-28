@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Merchant;
@@ -23,17 +24,57 @@ internal static class FloorRecorder
 {
     // === 確定・途中経過 ==========================================================
 
+    /// <summary>プレイヤーのその時点の持ち物 (floor_snapshot の deck / relics / potions)。</summary>
+    private sealed record Holdings(object Deck, object Relics, object Potions);
+
+    // 最後に確定させた階の記録と、確定させた時点の各プレイヤーの持ち物 (NetId ごと)。前の階を送り直すときに使う
+    private static MapPointHistoryEntry? _finalEntry;
+    private static Dictionary<ulong, Holdings> _finalHoldings = new();
+
     /// <summary>RunManager.UpdatePlayerStatsInMapPointHistory (private, 引数なし) の Postfix。</summary>
     public static void UpdatePlayerStatsPostfix()
     {
-        try { if (Lifecycle.Run != null) Emit(Lifecycle.Run, isFinal: true); }
+        try
+        {
+            var run = Lifecycle.Run;
+            if (run?.CurrentMapPointHistoryEntry is not { } entry || run.MapPointHistory.Count == 0) return;
+            _finalEntry = entry;
+            _finalHoldings = run.Players.ToDictionary(p => p.NetId, HoldingsOf);
+            Emit(run, entry, run.TotalFloor, run.MapPointHistory.Count - 1, isFinal: true, _finalHoldings);
+        }
         catch (Exception ex) { Log.Error($"[StsStats] UpdatePlayerStats postfix error: {ex.Message}"); }
     }
 
     public static void EmitLive(IRunState runState)
     {
-        try { Emit(runState, isFinal: false); }
+        try
+        {
+            if (runState.CurrentMapPointHistoryEntry is not { } entry || runState.MapPointHistory.Count == 0) return;
+            Emit(runState, entry, runState.TotalFloor, runState.MapPointHistory.Count - 1, isFinal: false,
+                runState.Players.ToDictionary(p => p.NetId, HoldingsOf));
+        }
         catch (Exception ex) { Log.Error($"[StsStats] floor_snapshot (live) error: {ex.Message}"); }
+    }
+
+    /// <summary>
+    /// 前の階の記録を、前の部屋を出たあとの内容で送り直す。部屋に入ったとき (Hook.AfterRoomEntered) に呼ぶ。
+    /// ゲームは次の階へ進むとき、階を確定させてから (UpdatePlayerStatsInMapPointHistory) 前の部屋を出る (RunManager.ExitCurrentRooms)。
+    /// 部屋を出るときに取らなかった報酬がスキップされ、カード報酬はそのカードを「選ばなかった」として前の階の記録に書き足す (CardReward.OnSkipped)。
+    /// 確定のときに送った記録にはこの書き足しが入らないので、ここで送り直す。
+    /// 新しい部屋に入ったときの効果で持ち物が変わっていることがあるので、持ち物は確定のときに写したものを使う。
+    /// </summary>
+    public static void EmitPreviousFinal(IRunState runState)
+    {
+        try
+        {
+            var entries = runState.MapPointHistory.SelectMany((act, i) => act.Select(e => (entry: e, act: i))).ToList();
+            if (entries.Count < 2) return;
+            var (entry, act) = entries[^2];
+            // 確定のときに写していない階 (セーブから再開した直後など) は、確定の記録をこの mod が送っていないので送り直さない
+            if (!ReferenceEquals(entry, _finalEntry)) return;
+            Emit(runState, entry, runState.TotalFloor - 1, act, isFinal: true, _finalHoldings);
+        }
+        catch (Exception ex) { Log.Error($"[StsStats] floor_snapshot (previous floor) error: {ex.Message}"); }
     }
 
     /// <summary>Hook.AfterRewardTaken / AfterRestSiteHeal / AfterRestSiteSmith の Postfix (途中経過の送信)。</summary>
@@ -42,17 +83,20 @@ internal static class FloorRecorder
         if (runState != null) EmitLive(runState);
     }
 
-    private static void Emit(IRunState runState, bool isFinal)
+    private static Holdings HoldingsOf(Player p) => new(
+        p.Deck.Cards.Select(ModelInfo.Card).ToList(),
+        p.Relics.Select(r => ModelInfo.Relic(r.Id)).ToList(),
+        p.Potions.Select(po => ModelInfo.Potion(po.Id)).ToList());
+
+    /// <summary>entry は floor 階の記録、actIndex はその階の幕、holdings は送る持ち物 (プレイヤーの NetId ごと)。</summary>
+    private static void Emit(IRunState runState, MapPointHistoryEntry entry, int floor, int actIndex, bool isFinal, Dictionary<ulong, Holdings> holdings)
     {
-        var history = runState.MapPointHistory;
-        var entry = runState.CurrentMapPointHistoryEntry;
-        if (entry == null || history.Count == 0) return;
         Lifecycle.Track(runState);
 
         EventBuffer.EmitGlobalEvent("floor_snapshot", null, new
         {
-            floor          = runState.TotalFloor,
-            act_index      = history.Count - 1,
+            floor          = floor,
+            act_index      = actIndex,
             is_final       = isFinal,
             map_point_type = entry.MapPointType.ToString(),
             rooms          = entry.Rooms.Select(r => new
@@ -65,11 +109,8 @@ internal static class FloorRecorder
             }).ToList(),
             players = entry.PlayerStats.Select(e =>
             {
-                var player = runState.Players.FirstOrDefault(p => p.NetId == e.PlayerId);
-                return BuildPlayer(e, Identity.OfNetId(e.PlayerId),
-                    player?.Deck.Cards.Select(ModelInfo.Card).ToList(),
-                    player?.Relics.Select(r => ModelInfo.Relic(r.Id)).ToList(),
-                    player?.Potions.Select(po => ModelInfo.Potion(po.Id)).ToList());
+                var h = holdings.GetValueOrDefault(e.PlayerId);
+                return BuildPlayer(e, Identity.OfNetId(e.PlayerId), h?.Deck, h?.Relics, h?.Potions);
             }).ToList(),
         });
     }
