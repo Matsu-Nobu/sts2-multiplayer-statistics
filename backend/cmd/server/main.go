@@ -58,10 +58,10 @@ func main() {
 		Friends:        &steam.WebAPI{Key: steamKey, Client: auth.DefaultHTTPClient},
 	}
 
-	// カード報酬の評価サーバー (docs/spec/card-evaluation.md)。空なら評価しない
+	// カード報酬とエンシェントの選択肢の評価サーバー (docs/spec/card-evaluation.md)。空なら評価しない
 	if u := os.Getenv("EVALUATOR_URL"); u != "" {
 		srv.Evaluator = &evaluator.Client{URL: u, Client: &http.Client{Timeout: 90 * time.Second}}
-		slog.Info("card reward evaluator enabled", "url", u)
+		slog.Info("evaluator enabled", "url", u)
 	}
 
 	httpSrv := &http.Server{
@@ -81,15 +81,15 @@ func main() {
 		slog.Info("game summaries warmed", "built", n, "elapsed", time.Since(start))
 	}()
 
-	// 終わったゲームには次の card_reward_offered が届かないので、評価に失敗したまま残ったものを起動時に評価し直す
+	// 終わったゲームには次の評価する event が届かないので、評価に失敗したまま残ったものを起動時に評価し直す
 	go func() {
 		start := time.Now()
-		n, err := srv.EvaluatePendingCardRewards(context.Background())
+		n, err := srv.EvaluatePending(context.Background())
 		if err != nil {
-			slog.Error("evaluate pending card rewards", "err", err)
+			slog.Error("evaluate pending events", "err", err)
 			return
 		}
-		slog.Info("pending card rewards evaluated", "sessions", n, "elapsed", time.Since(start))
+		slog.Info("pending evaluations done", "sessions", n, "elapsed", time.Since(start))
 	}()
 
 	go func() {

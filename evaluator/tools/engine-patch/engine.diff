@@ -57,15 +57,17 @@ index bf2e7f1..f93eb48 100644
                      decision = run!.GetDecision();
                      // 只有一个候选的决策由引擎自己走过（局面复制方案 C2，请求带 "auto_single":true 时）：不编码、不回 Python，
 diff --git a/game-v0.114.0/engine/Sts2Headless/Sts2Headless.csproj b/game-v0.114.0/engine/Sts2Headless/Sts2Headless.csproj
-index 1021135..c5a6720 100644
+index 1021135..f03976b 100644
 --- a/game-v0.114.0/engine/Sts2Headless/Sts2Headless.csproj
 +++ b/game-v0.114.0/engine/Sts2Headless/Sts2Headless.csproj
-@@ -27,4 +27,8 @@
+@@ -27,4 +27,10 @@
      <RuntimeHostConfigurationOption Include="Sts2NoDownsideRelics" Value="$(MSBuildProjectDirectory)/../catalog/no_downside_relics.txt" />
    </ItemGroup>
  
-+  <!-- STS2 Stats の表の書き出しで使う。ビルドのとき -p:StsStatsModSrc=<sts2-multiplayer-statistics/mod/src> を渡す：mod と同じコードで card_reward_offered の payload を作る -->
++  <!-- STS2 Stats の表の書き出しで使う。ビルドのとき -p:StsStatsModSrc=<sts2-multiplayer-statistics/mod/src> を渡す：mod と同じコードで card_reward_offered と ancient_options_offered の payload を作る -->
 +  <ItemGroup>
++    <Compile Include="$(StsStatsModSrc)/PlayerStatePayload.cs" Link="Engine/PlayerStatePayload.cs" />
 +    <Compile Include="$(StsStatsModSrc)/CardRewardPayload.cs" Link="Engine/CardRewardPayload.cs" />
++    <Compile Include="$(StsStatsModSrc)/AncientPayload.cs" Link="Engine/AncientPayload.cs" />
 +  </ItemGroup>
  </Project>

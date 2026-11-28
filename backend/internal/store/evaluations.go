@@ -4,55 +4,71 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
-// CardRewardOffer は、評価サーバーに送る card_reward_offered の event 1 件 (docs/spec/card-evaluation.md「評価サーバーの API」)。
-type CardRewardOffer struct {
-	ID       int64           `json:"id"`
-	PlayerID *string         `json:"player_id"`
-	Floor    *int            `json:"floor"`
-	Payload  json.RawMessage `json:"payload"`
+// 評価する event の種類 (docs/spec/card-evaluation.md)。
+const (
+	EventCardRewardOffered     = "card_reward_offered"
+	EventAncientOptionsOffered = "ancient_options_offered"
+)
+
+// pendingEvaluation は、events の行 e のうち、評価する種類の event で、まだ評価を保存していないものに当てはまる SQL の条件。
+const pendingEvaluation = `(
+	(e.event_type = 'card_reward_offered'
+	 AND NOT EXISTS (SELECT 1 FROM card_reward_evaluations c WHERE c.event_id = e.id))
+	OR (e.event_type = 'ancient_options_offered'
+	 AND NOT EXISTS (SELECT 1 FROM ancient_evaluations a WHERE a.event_id = e.id)))`
+
+// EvaluationTarget は、評価サーバーに送る event 1 件 (docs/spec/card-evaluation.md「評価サーバーの API」)。
+type EvaluationTarget struct {
+	ID        int64           `json:"id"`
+	EventType string          `json:"event_type"`
+	PlayerID  *string         `json:"player_id"`
+	Floor     *int            `json:"floor"`
+	Payload   json.RawMessage `json:"payload"`
 }
 
-// CardRewardEvaluation は、card_reward_offered の event 1 件の評価の結果 (docs/spec/card-evaluation.md「保存する表」)。
-type CardRewardEvaluation struct {
+// Evaluation は、event 1 件の評価の結果 (docs/spec/card-evaluation.md「保存する表」)。
+// EventType が card_reward_offered なら CardProbs と AlternativeProbs を、ancient_options_offered なら OptionProbs を保存する。
+type Evaluation struct {
 	EventID          int64
+	EventType        string
 	Status           string
 	Model            *string
 	Value            *float64
 	CardProbs        json.RawMessage // status が ok でなければ nil
 	AlternativeProbs json.RawMessage // status が ok でなければ nil
+	OptionProbs      json.RawMessage // status が ok でなければ nil
 }
 
-// CardRewardOffers は、セッションの card_reward_offered を保存した順に返す。
-// 評価していない event が 1 件も無ければ、offers は nil を返す。評価サーバーには同じセッションの全件をまとめて送る必要があるので、
+// EvaluationTargets は、セッションの評価する event (card_reward_offered と ancient_options_offered) を保存した順に返す。
+// 評価していない event が 1 件も無ければ、targets は nil を返す。評価サーバーには同じセッションの全件をまとめて送る必要があるので、
 // 評価していない event があるときは、評価済みのものも含めて全件を返す。
-func (s *Store) CardRewardOffers(ctx context.Context, sessionID string) (gameVersion *string, offers []CardRewardOffer, err error) {
+func (s *Store) EvaluationTargets(ctx context.Context, sessionID string) (gameVersion *string, targets []EvaluationTarget, err error) {
 	var pending int
 	err = s.db.QueryRowContext(ctx, `
 		SELECT s.game_version, (
-			SELECT COUNT(*) FROM events e
-			LEFT JOIN card_reward_evaluations c ON c.event_id = e.id
-			WHERE e.session_id = s.id AND e.event_type = 'card_reward_offered' AND c.event_id IS NULL)
+			SELECT COUNT(*) FROM events e WHERE e.session_id = s.id AND `+pendingEvaluation+`)
 		FROM sessions s WHERE s.id = ?`, sessionID).Scan(&gameVersion, &pending)
 	if err != nil || pending == 0 {
 		return gameVersion, nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, player_id, floor, payload_json FROM events
-		WHERE session_id = ? AND event_type = 'card_reward_offered'
+		SELECT id, event_type, player_id, floor, payload_json FROM events
+		WHERE session_id = ? AND event_type IN ('card_reward_offered', 'ancient_options_offered')
 		ORDER BY id`, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var o CardRewardOffer
+		var o EvaluationTarget
 		var payload string
 		var player sql.NullString
 		var floor sql.NullInt64
-		if err := rows.Scan(&o.ID, &player, &floor, &payload); err != nil {
+		if err := rows.Scan(&o.ID, &o.EventType, &player, &floor, &payload); err != nil {
 			return nil, nil, err
 		}
 		if player.Valid {
@@ -63,13 +79,13 @@ func (s *Store) CardRewardOffers(ctx context.Context, sessionID string) (gameVer
 			o.Floor = &f
 		}
 		o.Payload = json.RawMessage(payload)
-		offers = append(offers, o)
+		targets = append(targets, o)
 	}
-	return gameVersion, offers, rows.Err()
+	return gameVersion, targets, rows.Err()
 }
 
-// InsertCardRewardEvaluations は評価の結果を保存する。保存済みの event の結果は上書きしない。
-func (s *Store) InsertCardRewardEvaluations(ctx context.Context, evals []CardRewardEvaluation, now time.Time) error {
+// InsertEvaluations は評価の結果を、event の種類ごとの表に保存する。保存済みの event の結果は上書きしない。
+func (s *Store) InsertEvaluations(ctx context.Context, evals []Evaluation, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -77,11 +93,21 @@ func (s *Store) InsertCardRewardEvaluations(ctx context.Context, evals []CardRew
 	defer tx.Rollback()
 	at := now.UTC().Format(time.RFC3339)
 	for _, e := range evals {
-		_, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO card_reward_evaluations
-			  (event_id, status, model, value, card_probs_json, alternative_probs_json, evaluated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			e.EventID, e.Status, e.Model, e.Value, nullableJSON(e.CardProbs), nullableJSON(e.AlternativeProbs), at)
+		switch e.EventType {
+		case EventCardRewardOffered:
+			_, err = tx.ExecContext(ctx, `
+				INSERT OR IGNORE INTO card_reward_evaluations
+				  (event_id, status, model, value, card_probs_json, alternative_probs_json, evaluated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				e.EventID, e.Status, e.Model, e.Value, nullableJSON(e.CardProbs), nullableJSON(e.AlternativeProbs), at)
+		case EventAncientOptionsOffered:
+			_, err = tx.ExecContext(ctx, `
+				INSERT OR IGNORE INTO ancient_evaluations (event_id, status, model, value, option_probs_json, evaluated_at)
+				VALUES (?, ?, ?, ?, ?, ?)`,
+				e.EventID, e.Status, e.Model, e.Value, nullableJSON(e.OptionProbs), at)
+		default:
+			err = fmt.Errorf("evaluation of event %d has unknown event type %q", e.EventID, e.EventType)
+		}
 		if err != nil {
 			return err
 		}
@@ -174,14 +200,72 @@ func (s *Store) ListCardRewardEvaluations(ctx context.Context, sessionID string)
 	return out, rows.Err()
 }
 
-// SessionsWithPendingCardRewards は、評価していない card_reward_offered が残っているセッションを、作った順に返す。
-func (s *Store) SessionsWithPendingCardRewards(ctx context.Context) ([]string, error) {
+// AncientOfferOption は、評価の表示に使うエンシェントの選択肢の最小限の値 (docs/spec/api.md「GET /api/sessions/{id}」)。
+type AncientOfferOption struct {
+	RelicID  *string `json:"relic_id"`
+	IsLocked bool    `json:"is_locked"`
+}
+
+// AncientEvaluationView は、GET /api/sessions/{id} の ancient_evaluations の 1 要素。
+type AncientEvaluationView struct {
+	EventID     int64                `json:"event_id"`
+	PlayerID    *string              `json:"player_id"`
+	Floor       *int                 `json:"floor"`
+	AncientID   string               `json:"ancient_id"`
+	Options     []AncientOfferOption `json:"options"`
+	Status      string               `json:"status"`
+	OptionProbs json.RawMessage      `json:"option_probs,omitempty"`
+}
+
+// ListAncientEvaluations は、セッションのエンシェントの選択肢の評価を event の id の順に返す。
+// エンシェントと選択肢は ancient_options_offered の payload から取る。payload の deck などは返さない (1 件が数 KB あるため)。
+func (s *Store) ListAncientEvaluations(ctx context.Context, sessionID string) ([]AncientEvaluationView, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT e.id, e.player_id, e.floor,
+		       COALESCE(json_extract(e.payload_json, '$.event_id'), ''),
+		       COALESCE(json_extract(e.payload_json, '$.options'), '[]'),
+		       v.status, v.option_probs_json
+		FROM ancient_evaluations v JOIN events e ON e.id = v.event_id
+		WHERE e.session_id = ?
+		ORDER BY e.id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AncientEvaluationView{}
+	for rows.Next() {
+		var v AncientEvaluationView
+		var player sql.NullString
+		var floor sql.NullInt64
+		var options string
+		var probs sql.NullString
+		if err := rows.Scan(&v.EventID, &player, &floor, &v.AncientID, &options, &v.Status, &probs); err != nil {
+			return nil, err
+		}
+		if player.Valid {
+			v.PlayerID = &player.String
+		}
+		if floor.Valid {
+			f := int(floor.Int64)
+			v.Floor = &f
+		}
+		// payload は mod が送った値で、mod のバージョンによって形が違うことがある。読めないときは空にして、評価の status だけを返す
+		if json.Unmarshal([]byte(options), &v.Options) != nil || v.Options == nil {
+			v.Options = []AncientOfferOption{}
+		}
+		if probs.Valid {
+			v.OptionProbs = json.RawMessage(probs.String)
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// SessionsWithPendingEvaluations は、評価していない card_reward_offered か ancient_options_offered が残っているセッションを、作った順に返す。
+func (s *Store) SessionsWithPendingEvaluations(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT s.id FROM sessions s
-		WHERE EXISTS (
-			SELECT 1 FROM events e
-			LEFT JOIN card_reward_evaluations c ON c.event_id = e.id
-			WHERE e.session_id = s.id AND e.event_type = 'card_reward_offered' AND c.event_id IS NULL)
+		WHERE EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id AND `+pendingEvaluation+`)
 		ORDER BY s.created_at, s.id`)
 	if err != nil {
 		return nil, err

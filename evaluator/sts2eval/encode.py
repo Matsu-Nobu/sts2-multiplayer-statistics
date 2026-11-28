@@ -18,8 +18,8 @@ HEADER_INTS = 34
 # Observation.cs の TokenKind と Zone、Decision.cs の ActionKind、RunSession の DecisionKind の値
 TK_GLOBAL, TK_CREATURE, TK_POWER, TK_CARD, TK_RELIC, TK_POTION, TK_OPTION, TK_ENCOUNTER_POOL = 1, 2, 3, 4, 5, 6, 9, 16
 Z_NONE, Z_ALLY, Z_DECK, Z_OFFER, Z_REWARD_GROUP1 = 0, 1, 7, 8, 13
-AK_PICK_CARD_REWARD, AK_CARD_REWARD_ALT = 7, 8
-DK_CARD_REWARD = 3
+AK_USE_POTION, AK_PICK_CARD_REWARD, AK_CARD_REWARD_ALT, AK_EVENT_OPTION = 3, 7, 8, 12
+DK_CARD_REWARD, DK_EVENT = 3, 6
 RELIC_ACTIVE, RELIC_DISABLED = 1, 2
 ENCHANT_DISABLED = 1
 
@@ -154,11 +154,11 @@ class Encoder:
         emit([TK_CREATURE, self.v.id(f["character"]), Z_ALLY, -1, 0], {0: f["hp"], 1: f["max_hp"], 3: 1, 5: 1})
         for c in f["deck"]:
             add_card(c, Z_DECK)
-        def add_relic(r: dict, zone: int, wax_order: int = 0) -> None:
+        def add_relic(r: dict, zone: int, wax_order: int = 0) -> int:
             feats = {0: r["amount"], 1: int(r["show_counter"]), 2: int(r["used_up"]), 3: int(r["wax"]),
                      4: int(r["melted"] or r["status"] == RELIC_DISABLED), 5: int(r["status"] == RELIC_ACTIVE), 7: wax_order,
                      9: r.get("wuppy_max_hp") or 0}
-            emit([TK_RELIC, self.v.id(r["id"]), zone, -1, 0], feats)
+            return emit([TK_RELIC, self.v.id(r["id"]), zone, -1, 0], feats)
 
         # レリック（AddRelic）。蝋のレリックは、まだ溶けていないものに先頭から 1, 2, … と順番を付ける
         wax = 0
@@ -167,8 +167,39 @@ class Encoder:
                 wax += 1
             add_relic(r, Z_ALLY, wax if r["wax"] and not r["melted"] else 0)
         # ポーション（AddPotion）
+        potion_tok = {}
         for p in f["potions"]:
-            emit([TK_POTION, self.v.id(p["id"]), Z_ALLY, -1, 0], {0: p["slot"], 1: int(self.t["potions"][p["id"]])})
+            potion_tok[p["slot"]] = emit([TK_POTION, self.v.id(p["id"]), Z_ALLY, -1, 0], {0: p["slot"], 1: int(self.t["potions"][p["id"]])})
+        if "options" in f:
+            ci = self.event_choices(f, emit, add_card, add_relic, potion_tok)
+        else:
+            ci = self.card_reward_choices(f, emit, add_card, add_relic)
+        visited = self.visited(f)
+        self.encounter_pool(f, visited, emit)
+
+        h = np.zeros(HEADER_INTS, np.int32)
+        h[0] = fmt; h[1] = DK_EVENT if "options" in f else DK_CARD_REWARD; h[2] = len(ti); h[3] = len(ci)
+        h[6] = f["act_index"]; h[7] = f["floor"]; h[8] = f["hp"]; h[9] = f["max_hp"]; h[10] = f["gold"]
+        h[16] = self.v.id(f["bosses"][0]); h[17] = self.v.id(f["bosses"][1])
+        act = self.t["acts"][f["act"]]
+        h[18] = len(visited["normal"]); h[19] = len(visited["elite"]); h[20] = max(0, act["n_weak"] - len(visited["normal"]))
+        h[21], h[22] = self.last_encounters(f)
+        total = 2 if f["bosses"][1] else 1
+        done = sum(1 for r in f["rooms_this_act"] or [] if r["room_type"] == ROOM_BOSS)
+        h[24] = min(done, total); h[25] = max(0, total - done)
+        h[26] = 1; h[28] = f["card_removals_used"]; h[29] = removal_price(f)
+        h[30] = sum(1 for r in f.get("other_rewards", []) if r["type"] == "CardReward")
+
+        n = len(ti)
+        tok_feats = np.zeros((n, TOK_FEATS), np.float32); tok_feats[:] = tf
+        if not v27:
+            tok_feats[:, 20:] = 0
+        cand_ints = np.array(ci, np.int32).reshape(-1, CAND_INTS)
+        return Obs(h, np.array(ti, np.int32).reshape(-1, TOK_INTS), tok_feats, np.zeros((n, TOK_PRIV), np.float32),
+                   cand_ints, np.zeros((len(ci), CAND_FEATS), np.float32), [], None)
+
+    def card_reward_choices(self, f: dict, emit, add_card, add_relic) -> list[list[int]]:
+        """カード報酬の判断の、見えている報酬の記録と候補。"""
         # 同じ報酬画面でまだ受け取っていない他の報酬（EncodeBody の d.Shown と Ref）
         for r in f.get("other_rewards", []):
             kind = r["type"]
@@ -190,29 +221,32 @@ class Encoder:
             ci.append([AK_PICK_CARD_REWARD, add_card(c, Z_OFFER), -1, 0, 0])
         for key in f["alternatives"]:
             ci.append([AK_CARD_REWARD_ALT, -1, -1, self.v.id(key), 0])
-        visited = self.visited(f)
-        self.encounter_pool(f, visited, emit)
+        return ci
 
-        h = np.zeros(HEADER_INTS, np.int32)
-        h[0] = fmt; h[1] = DK_CARD_REWARD; h[2] = len(ti); h[3] = len(ci)
-        h[6] = f["act_index"]; h[7] = f["floor"]; h[8] = f["hp"]; h[9] = f["max_hp"]; h[10] = f["gold"]
-        h[16] = self.v.id(f["bosses"][0]); h[17] = self.v.id(f["bosses"][1])
-        act = self.t["acts"][f["act"]]
-        h[18] = len(visited["normal"]); h[19] = len(visited["elite"]); h[20] = max(0, act["n_weak"] - len(visited["normal"]))
-        h[21], h[22] = self.last_encounters(f)
-        total = 2 if f["bosses"][1] else 1
-        done = sum(1 for r in f["rooms_this_act"] or [] if r["room_type"] == ROOM_BOSS)
-        h[24] = min(done, total); h[25] = max(0, total - done)
-        h[26] = 1; h[28] = f["card_removals_used"]; h[29] = removal_price(f)
-        h[30] = sum(1 for r in f.get("other_rewards", []) if r["type"] == "CardReward")
-
-        n = len(ti)
-        tok_feats = np.zeros((n, TOK_FEATS), np.float32); tok_feats[:] = tf
-        if not v27:
-            tok_feats[:, 20:] = 0
-        cand_ints = np.array(ci, np.int32).reshape(-1, CAND_INTS)
-        return Obs(h, np.array(ti, np.int32).reshape(-1, TOK_INTS), tok_feats, np.zeros((n, TOK_PRIV), np.float32),
-                   cand_ints, np.zeros((len(ci), CAND_FEATS), np.float32), [], None)
+    def event_choices(self, f: dict, emit, add_card, add_relic, potion_tok: dict) -> list[list[int]]:
+        """イベントの判断の候補（RunSession.EventDecision と Observation.AddEventOption）。
+        選択肢ごとに、選択肢の記録と、マウスを載せると出るカード・レリック・ポーションの記録を足す。
+        そのあとに、戦闘の外で使えるポーションを使う候補が並ぶ。"""
+        ci = []
+        for o in f["options"]:
+            feats = {0: 0, 1: int(o["proceed"])}
+            # 2–7：選択肢の説明文の数値、8–11 と 16–19：イベント全体の数値（どちらも定義の順に前から）
+            for k, x in enumerate(o["values"][:6]):
+                feats[2 + k] = x
+            for j, x in enumerate(f["event_values"][:8]):
+                feats[8 + j if j < 4 else 12 + j] = x
+            tok = emit([TK_OPTION, self.v.id(o["key"]), Z_OFFER, -1, self.v.id(o["relic"])], feats)
+            b, hover = -1, o["hover"]
+            if hover and "card" in hover:
+                b = add_card(hover["card"], Z_OFFER)
+            elif hover and "relic" in hover:
+                b = add_relic(hover["relic"], Z_OFFER)
+            elif hover and "potion" in hover:
+                b = emit([TK_POTION, self.v.id(hover["potion"]), Z_OFFER, -1, 0], {0: -1, 1: int(self.t["potions"][hover["potion"]])})
+            ci.append([AK_EVENT_OPTION, tok, b, 0, 0])
+        for slot in f["usable_potion_slots"]:
+            ci.append([AK_USE_POTION, potion_tok[slot], -1, 0, 0])
+        return ci
 
     def enchant_effect(self, card: dict, fmt: int) -> dict | None:
         """エンチャントの効果の表（build_enchant_table.py）の、このカードと強化の回数の分。表に無い組み合わせは None。"""

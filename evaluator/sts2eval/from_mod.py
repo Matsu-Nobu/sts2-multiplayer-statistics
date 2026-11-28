@@ -47,11 +47,30 @@ def offered_ids(p: dict) -> list[str]:
     return [c["card_id"] for c in p["offered"]]
 
 
+def state(p: dict, floor: int) -> dict:
+    """card_reward_offered と ancient_options_offered に共通する、プレイヤーの今の状態。floor は event の floor（今の階）。"""
+    return {
+        "character": "CHARACTER." + p["character_id"], "ascension": p["ascension"],
+        "act_index": p["act_index"], "act": "ACT." + p["act_id"], "floor": floor,
+        "gold": p["gold"], "hp": p["hp"], "max_hp": p["max_hp"],
+        "room_type": ROOM_TYPES.index(p["room_type"]) if p.get("room_type") else 0,
+        "bosses": [("ENCOUNTER." + b) if b else None for b in p["boss_ids"]],
+        "unknown_odds": [p["unknown_room_odds"]["monster"], p["unknown_room_odds"]["treasure"], p["unknown_room_odds"]["shop"]],
+        "potion_reward_odds": p["potion_reward_odds"], "potion_slots": p["potion_slots"],
+        "potions": [{"id": "POTION." + x["potion_id"], "slot": x["slot"]} for x in p["potions"]],
+        "deck": [card(c) for c in p["deck"]], "relics": [relic(r) for r in p["relics"]],
+        "card_removals_used": p["card_shop_removals_used"],
+        "rooms_this_act": [room(r) for r in p["rooms_this_act"]] if "rooms_this_act" in p else None,
+    }
+
+
 def facts(p: dict, floor: int, no_downside: set[str], opened: list[list[str]]) -> dict:
-    """floor は event の floor（今の階）。no_downside は悪い効果の無いレリックの ID（no_downside_relics.txt、分類なし）。
+    """card_reward_offered の payload を直す。floor は event の floor（今の階）。
+    no_downside は悪い効果の無いレリックの ID（no_downside_relics.txt、分類なし）。
     opened は、同じ報酬画面で先に開いたカード報酬のカードの ID の並び（offered_ids）。"""
-    gold = p["gold"]
-    relics = [relic(r) for r in p["relics"]]
+    f = state(p, floor)
+    gold = f["gold"]
+    relics = f["relics"]
     others = []
     card_rewards = [r for r in p["rewards"] if r["type"] == "CardReward"]
     for r in p["rewards"]:
@@ -73,18 +92,36 @@ def facts(p: dict, floor: int, no_downside: set[str], opened: list[list[str]]) -
         else:
             others.append({"type": kind})
     return {
-        "character": "CHARACTER." + p["character_id"], "ascension": p["ascension"],
-        "act_index": p["act_index"], "act": "ACT." + p["act_id"], "floor": floor,
-        "gold": gold, "hp": p["hp"], "max_hp": p["max_hp"],
-        "room_type": ROOM_TYPES.index(p["room_type"]) if p.get("room_type") else 0,
-        "bosses": [("ENCOUNTER." + b) if b else None for b in p["boss_ids"]],
-        "unknown_odds": [p["unknown_room_odds"]["monster"], p["unknown_room_odds"]["treasure"], p["unknown_room_odds"]["shop"]],
-        "potion_reward_odds": p["potion_reward_odds"], "potion_slots": p["potion_slots"],
-        "potions": [{"id": "POTION." + x["potion_id"], "slot": x["slot"]} for x in p["potions"]],
-        "deck": [card(c) for c in p["deck"]], "relics": relics,
-        "card_removals_used": p["card_shop_removals_used"],
-        "rooms_this_act": [room(r) for r in p["rooms_this_act"]] if "rooms_this_act" in p else None,
+        **f, "gold": gold, "relics": relics,
         "offered": [card(c) for c in p["offered"]],
         "alternatives": ["ALT:" + a.upper() for a in p["alternatives"]],
         "other_rewards": others,
+    }
+
+
+def ancient_facts(p: dict, floor: int) -> dict:
+    """ancient_options_offered の payload を直す。選べない選択肢（is_locked）は、AI の候補に入らないので除く。
+    options の各要素の index は、payload の options の中の位置。"""
+    options = []
+    for i, o in enumerate(p["options"]):
+        if o["is_locked"]:
+            continue
+        hover = None
+        if "hover_card" in o:
+            hover = {"card": card(o["hover_card"])}
+        elif "hover_relic" in o:
+            hover = {"relic": relic(o["hover_relic"])}
+        elif "hover_potion_id" in o:
+            hover = {"potion": "POTION." + o["hover_potion_id"]}
+        options.append({
+            "index": i, "key": "EVENTOPT:" + o["text_key"], "proceed": o["is_proceed"],
+            "relic": ("RELIC." + o["relic_id"]) if "relic_id" in o else None,
+            "values": [float(v["value"]) for v in o["description_vars"]],
+            "hover": hover,
+        })
+    return {
+        **state(p, floor),
+        "event_values": [float(v["value"]) for v in p["event_vars"]],
+        "options": options,
+        "usable_potion_slots": [x["slot"] for x in p["potions"] if x["usable"]],
     }
