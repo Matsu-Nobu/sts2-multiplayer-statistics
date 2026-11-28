@@ -1,17 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using MegaCrit.Sts2.Core.Events;
+using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
 
 namespace StsStats;
 
 /// <summary>
-/// エンシェントの選択肢を画面に出す時点の状態 (docs/spec/api.md「ancient_options_offered」)。
+/// イベント (エンシェントを含む) が選択肢を画面に出す時点の状態 (docs/spec/api.md「event_options_offered」)。
 /// サーバーが AI の評価の入力を作るための値を、ゲームが持っている値のまま送る。
 /// </summary>
-internal static class AncientRecorder
+internal static class EventOptionsRecorder
 {
     /// <summary>
     /// EventModel.SetEventState(LocString, IEnumerable&lt;EventOption&gt;) の Prefix。
@@ -23,14 +25,29 @@ internal static class AncientRecorder
     {
         try
         {
-            if (__instance is not AncientEventModel ancient || ancient.Owner is not { } owner) return;
+            if (__instance.Owner is not { } owner) return;
             var options = eventOptions.ToList();
             eventOptions = options;
-            // 選ぶものが 1 つしか無いページ (Neow のカスタムモードの修飾など) は、AI に選ばせる判断ではない
+            // 選ぶものが 1 つしか無いページ (先へ進むだけのページなど) は、AI に選ばせる判断ではない
             if (options.Count(o => !o.IsLocked && !o.IsProceed) < 2) return;
             Lifecycle.Track(owner.RunState);
-            EventBuffer.EmitGlobalEvent("ancient_options_offered", Identity.Of(owner), new AncientPayload(ancient, options));
+            EventBuffer.EmitGlobalEvent("event_options_offered", Identity.Of(owner),
+                new EventOptionsPayload(__instance, options, o => Title(__instance, o)));
         }
         catch (Exception ex) { Log.Error($"[StsStats] EventModel.SetEventState prefix error: {ex.Message}"); }
+    }
+
+    private static readonly Regex Tags = new(@"\[[^\]]*\]");
+
+    /// <summary>
+    /// 選択肢のボタンに出る名前。ボタンと同じく、イベントの変数を足してから文字列にする。
+    /// 選択肢そのものには足さず、写しに足す (足すとボタンを作るときと同じ足し込みが先に起きる)。色などのタグは除く。
+    /// </summary>
+    private static string Title(EventModel ev, EventOption o)
+    {
+        var copy = new LocString(o.Title.LocTable, o.Title.LocEntryKey);
+        copy.AddVariablesFrom(o.Title);
+        ev.DynamicVars.AddTo(copy);
+        return Tags.Replace(ModelInfo.Text(copy), "").Trim();
     }
 }

@@ -1,4 +1,4 @@
-"""card_reward_offered と ancient_options_offered のイベントを AlphaDefect のネットワークで評価する。
+"""card_reward_offered と event_options_offered (古い mod の ancient_options_offered を含む) のイベントを AlphaDefect のネットワークで評価する。
 
 ゲームのバージョンごとの表は data/<バージョン>/ に、キャラクターごとのモデルは models/ に置く（README.md）。
 """
@@ -24,14 +24,15 @@ OK = "ok"
 UNSUPPORTED_VERSION = "unsupported_version"      # 表を持っていないゲームのバージョン
 UNSUPPORTED_CHARACTER = "unsupported_character"  # モデルを持っていないキャラクター
 UNKNOWN_CARD = "unknown_card"                    # 選択肢に、モデルが学習していないカードがある
-UNKNOWN_RELIC = "unknown_relic"                  # エンシェントの選択肢に、モデルが学習していないレリックがある
+UNKNOWN_RELIC = "unknown_relic"                  # イベントの選択肢に、モデルが学習していないレリックがある
 INVALID_PAYLOAD = "invalid_payload"              # payload の形が、評価サーバーの知っている形と違う
 
 log = logging.getLogger("sts2eval")
 
 # 評価する event の種類 (event の event_type)。event_type が無ければカード報酬として扱う
 CARD_REWARD_OFFERED = "card_reward_offered"
-ANCIENT_OPTIONS_OFFERED = "ancient_options_offered"
+# イベントの選択肢。ancient_options_offered は、エンシェントだけを送っていた mod が使っていた名前で、payload の形は同じ
+EVENT_OPTIONS_OFFERED = {"event_options_offered", "ancient_options_offered"}
 
 
 @dataclass
@@ -81,8 +82,8 @@ class Evaluator:
                 # 同じランのほかの event の評価は続ける
                 kind = e.get("event_type", CARD_REWARD_OFFERED)
                 try:
-                    if kind == ANCIENT_OPTIONS_OFFERED:
-                        results.append({"id": e["id"], **self._evaluate_ancient(data, e["floor"], p)})
+                    if kind in EVENT_OPTIONS_OFFERED:
+                        results.append({"id": e["id"], **self._evaluate_event(data, e["floor"], p)})
                     elif kind == CARD_REWARD_OFFERED:
                         results.append({"id": e["id"], **self._evaluate_one(data, e["floor"], p, list(earlier))})
                         earlier.append(from_mod.offered_ids(p))
@@ -110,16 +111,18 @@ class Evaluator:
             "alternative_probs": dict(zip(p["alternatives"], probs[n:].tolist())),
         }
 
-    def _evaluate_ancient(self, data: VersionData, floor: int, p: dict) -> dict:
+    def _evaluate_event(self, data: VersionData, floor: int, p: dict) -> dict:
         entry = self.manifest.get(p["character_id"])
         if entry is None:
             return {"status": UNSUPPORTED_CHARACTER}
         model = self._model(p["character_id"], entry)
         if any("relic_id" in o and not 2 <= data.vocab.id("RELIC." + o["relic_id"]) < model.vocab_n for o in p["options"]):
             return {"status": UNKNOWN_RELIC, "model": model.name}
-        f = from_mod.ancient_facts(p, floor)
+        f = from_mod.event_facts(p, floor)
+        if not f["options"]:
+            raise ValueError("AI の候補に入る選択肢が無い")
         probs, value = self._run(model, data.encoder.encode(f), p)
-        # 候補は、選べる選択肢を payload の options の順に並べたあとに、ポーションを使う候補が並ぶ（encode.py）。
+        # 候補は、AI の候補に入る選択肢を payload の options の順に並べたあとに、ポーションを使う候補が並ぶ（encode.py）。
         # 画面に出すのは選択肢だけなので、選択肢の確率の和が 1 になるように割り直す
         opt = probs[:len(f["options"])]
         opt = opt / opt.sum()

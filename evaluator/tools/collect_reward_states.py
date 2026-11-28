@@ -1,9 +1,9 @@
 """ヘッドレスエンジンでランを進め、カード報酬の局面のフレームと事実を集める（サーバー側の変換の確認用）。
 戦闘は手元のエンジンの resolve 操作で勝ったことにし、戦闘の外の選択はランダムに選ぶ。
---ancient を付けると、カード報酬の代わりに、エンシェントの選択肢の局面を集める。
+--events を付けると、カード報酬の代わりに、イベント (エンシェントを含む) の選択肢の局面を集める。
 --potions を付けると、ランの始めにポーションを持たせる。戦闘の外で使えるポーションはランダムな操作がすぐに使ってしまうので、
 それを持った局面を集めるときに使う。
-使い方: python -I collect_reward_states.py <game-v0.114.0> <出力フォルダ> <ラン数> [--ancient] [--potions]
+使い方: python -I collect_reward_states.py <game-v0.114.0> <出力フォルダ> <ラン数> [--events] [--potions]
 """
 import json
 import random
@@ -17,7 +17,7 @@ from sts2env.env import Sts2Env, EngineError  # noqa: E402
 from sts2env.protocol import parse, DecisionKind  # noqa: E402
 
 out_dir, n_runs = Path(sys.argv[2]), int(sys.argv[3])
-ancient = "--ancient" in sys.argv
+events = "--events" in sys.argv
 give_potions = "--potions" in sys.argv
 # Usage が AnyTime のポーション（戦闘の外でも使える）と、戦闘中にだけ使えるポーション
 ANYTIME_POTIONS = ["AMBERGRIS", "BLOOD_POTION", "ENTROPIC_BREW", "FOUL_POTION", "FRUIT_JUICE"]
@@ -60,15 +60,15 @@ with Sts2Env() as env:
                     print("give up:", str(ex)[:80], flush=True)
                     break
                 continue
-            if o.decision == (DecisionKind.EVENT if ancient else DecisionKind.CARD_REWARD):
+            if o.decision == (DecisionKind.EVENT if events else DecisionKind.CARD_REWARD):
                 facts_path = out_dir / f"{ch}.facts.jsonl"
                 tmp = out_dir / "last.facts.jsonl"
                 tmp.unlink(missing_ok=True)
                 if req({"op": "stats_facts", "path": str(tmp.resolve())}) != buf:
                     raise RuntimeError("stats_facts の後のフレームが変わった")
                 line = tmp.read_text(encoding="utf-8")
-                # イベントの判断のうち、mod が payload を作るもの（エンシェントの選択肢）だけを残す
-                if not ancient or (json.loads(line).get("mod") or {}).get("event_id"):
+                # イベントの判断のうち、mod が payload を作るものだけを残す
+                if not events or (json.loads(line).get("mod") or {}).get("event_id"):
                     with open(facts_path, "a", encoding="utf-8") as f:
                         f.write(line)
                     files[ch].write(struct.pack("<I", len(buf))); files[ch].write(buf)

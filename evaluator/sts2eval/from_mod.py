@@ -99,28 +99,65 @@ def facts(p: dict, floor: int, no_downside: set[str], opened: list[list[str]]) -
     }
 
 
-def ancient_facts(p: dict, floor: int) -> dict:
-    """ancient_options_offered の payload を直す。選べない選択肢（is_locked）は、AI の候補に入らないので除く。
+# AlphaDefect のエンジンが候補に入れない選択肢 (RunSession.ExcludedEventOptions)。審判の DOUBLE_DOWN はランの放棄の確認を出すだけ
+EXCLUDED_OPTIONS = {"TRIAL.pages.REJECT.options.DOUBLE_DOWN"}
+# ゲームがレリックを選択肢に付けていないが、選ぶとレリックをもらえる選択肢 (Observation.AddEventOption の F113 の修正)
+OPTION_RELICS = {
+    "THERMAE_NONUPEIPE.pages.INITIAL.options.THERMAL_BATHS": "BATH_TOWEL",
+    "THERMAE_NONUPEIPE.pages.INITIAL.options.PRIVATE_OASIS": "BATH_ROBES",
+    "WUPPY_IN_TROUBLE.pages.INITIAL.options.HELP_IMMEDIATELY": "WUPPY",
+    "WUPPY_IN_TROUBLE.pages.INITIAL.options.BE_CAUTIOUS": "WUPPY",
+}
+# 「ポーションの未来？」の、ポーションが変わるカードの種類と稀少度の番号 (Observation.FuturePotionInfo)
+FUTURE_CARD_TYPES = {"Attack": 1, "Skill": 2, "Power": 3}
+FUTURE_RARITIES = {"Common": 1, "Uncommon": 2, "Rare": 3}
+
+
+def is_candidate(o: dict) -> bool:
+    """AI の候補に入る選択肢か。選べない選択肢と、エンジンが除く選択肢は入らない。"""
+    return not o["is_locked"] and o["text_key"] not in EXCLUDED_OPTIONS
+
+
+def event_facts(p: dict, floor: int) -> dict:
+    """event_options_offered (と、同じ形の ancient_options_offered) の payload を直す。AI の候補に入らない選択肢は除く。
     options の各要素の index は、payload の options の中の位置。"""
     options = []
     for i, o in enumerate(p["options"]):
-        if o["is_locked"]:
+        if not is_candidate(o):
             continue
+        key = o["text_key"]
         hover = None
-        if "hover_card" in o:
+        if "hover_deck_index" in o:
+            hover = {"deck_index": o["hover_deck_index"]}
+        elif "hover_card" in o:
             hover = {"card": card(o["hover_card"])}
         elif "hover_relic" in o:
             hover = {"relic": relic(o["hover_relic"])}
         elif "hover_potion_id" in o:
             hover = {"potion": "POTION." + o["hover_potion_id"]}
+        if hover is not None and "hover_same_as_option" in o:
+            hover["same_as_option"] = o["hover_same_as_option"]
+        special = {}
+        if key == "THE_FUTURE_OF_POTIONS.pages.INITIAL.options.POTION" and o.get("future_potion"):
+            fp = o["future_potion"]
+            special[12] = FUTURE_CARD_TYPES.get(fp["card_type"], 4)
+            special[13] = FUTURE_RARITIES.get(fp["rarity"], 4)
+        elif key.startswith("ENDLESS_CONVEYOR."):
+            special[14] = p.get("conveyor_grabs") or 0
+        elif key.startswith("RELIC_TRADER.pages.INITIAL.options.") and len(o.get("hover_relic_ids", [])) >= 2:
+            special[15] = "RELIC." + o["hover_relic_ids"][1]
+        relic_id = o.get("relic_id") or OPTION_RELICS.get(key)
         options.append({
-            "index": i, "key": "EVENTOPT:" + o["text_key"], "proceed": o["is_proceed"],
-            "relic": ("RELIC." + o["relic_id"]) if "relic_id" in o else None,
+            "index": i, "key": "EVENTOPT:" + key, "proceed": o["is_proceed"],
+            "relic": ("RELIC." + relic_id) if relic_id else None,
             "values": [float(v["value"]) for v in o["description_vars"]],
-            "hover": hover,
+            "hover": hover, "special": special,
         })
+    f = state(p, floor)
+    for i in p.get("bridge_pool_deck_indices") or []:
+        f["deck"][i]["bridge_pool"] = True
     return {
-        **state(p, floor),
+        **f,
         "event_values": [float(v["value"]) for v in p["event_vars"]],
         "options": options,
         "usable_potion_slots": [x["slot"] for x in p["potions"] if x["usable"]],

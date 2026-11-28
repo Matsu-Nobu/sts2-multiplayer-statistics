@@ -2,25 +2,25 @@
 
 ## 概要
 
-カード報酬の画面を開いた時点の状態と、エンシェントの選択肢を画面に出す時点の状態を、AlphaDefect (hmty-CHEN/AlphaDefect-Public、MIT ライセンス) の AI で評価する。
-AI は、選択肢のそれぞれを選ぶ確率と、その局面の勝ちやすさの値を出す。カード報酬の選択肢は、提示されたカードとスキップなど。エンシェントの選択肢は、エンシェントが出すレリックなど。
+カード報酬の画面を開いた時点の状態と、イベント (エンシェントを含む) の選択肢を画面に出す時点の状態を、AlphaDefect (hmty-CHEN/AlphaDefect-Public、MIT ライセンス) の AI で評価する。
+AI は、選択肢のそれぞれを選ぶ確率と、その局面の勝ちやすさの値を出す。カード報酬の選択肢は、提示されたカードとスキップなど。イベントの選択肢は、イベントのボタンや、エンシェントが出すレリックなど。
 
 評価は評価サーバー (`evaluator/`、Python) が行い、backend (Go) はその結果を保存する。
-mod は評価に要る値を `card_reward_offered` (`api.md「card_reward_offered」`) と `ancient_options_offered` (`api.md「ancient_options_offered」`) で送るだけで、評価には関わらない。
+mod は評価に要る値を `card_reward_offered` (`api.md「card_reward_offered」`) と `event_options_offered` (`api.md「event_options_offered」`) で送るだけで、評価には関わらない。
 画面の表示は `run-overview.md「AI の評価」` にある。
 
 ## 評価の流れ
 
-backend は、`POST /sessions/{id}/events` で `card_reward_offered` か `ancient_options_offered` を 1 件でも保存したら、応答を返したあとで評価を始める。
-backend はそのセッションの `card_reward_offered` と `ancient_options_offered` をすべて、保存した順に評価サーバーの `POST /evaluate` に送る。
-返ってきた結果のうち、まだ保存していない event の結果だけを、`card_reward_offered` なら `card_reward_evaluations` に、`ancient_options_offered` なら `ancient_evaluations` に保存する。
+backend は、`POST /sessions/{id}/events` で `card_reward_offered` か `event_options_offered` を 1 件でも保存したら、応答を返したあとで評価を始める。
+backend はそのセッションの `card_reward_offered` と `event_options_offered` をすべて、保存した順に評価サーバーの `POST /evaluate` に送る。
+返ってきた結果のうち、まだ保存していない event の結果だけを、`card_reward_offered` なら `card_reward_evaluations` に、`event_options_offered` なら `event_evaluations` に保存する。エンシェントだけを送っていた mod の `ancient_options_offered` も、`event_options_offered` と同じに扱う。
 
 これらの event を送らない mod (それぞれの event を足す前のバージョン) のランと、履歴から取り込んだラン (`POST /imports/run`) には、その event が無い。
 backend はこれらのランでは評価サーバーを呼ばず、評価の表に行を作らない。
 マルチプレイでは、ホストの mod が全員分の event を送るので、ほかのプレイヤーが mod を入れていなくても評価できる。
 
-評価サーバーへの送信が失敗したら、backend はログに書き、そのセッションの次の `card_reward_offered` か `ancient_options_offered` を受け取ったときに送り直す。
-backend は起動したときにも、評価していない `card_reward_offered` か `ancient_options_offered` が残っているセッションを探し、1 つずつ評価し直す。終わったゲームには次の event が届かないので、起動時に評価し直さないと、評価が欠けたまま残る。
+評価サーバーへの送信が失敗したら、backend はログに書き、そのセッションの次の `card_reward_offered` か `event_options_offered` を受け取ったときに送り直す。
+backend は起動したときにも、評価していない `card_reward_offered` か `event_options_offered` が残っているセッションを探し、1 つずつ評価し直す。終わったゲームには次の event が届かないので、起動時に評価し直さないと、評価が欠けたまま残る。
 評価の失敗は、mod からの event の保存には影響しない。
 環境変数 `EVALUATOR_URL` が空なら、backend は評価をしない。
 
@@ -34,13 +34,13 @@ backend は起動したときにも、評価していない `card_reward_offered
 {
   "game_version": "v0.114.0",
   "events": [
-    {"id": 120, "event_type": "ancient_options_offered", "player_id": "76561199204788207", "floor": 1, "payload": { "...": "ancient_options_offered の payload" }},
+    {"id": 120, "event_type": "event_options_offered", "player_id": "76561199204788207", "floor": 1, "payload": { "...": "event_options_offered の payload" }},
     {"id": 123, "event_type": "card_reward_offered", "player_id": "76561199204788207", "floor": 2, "payload": { "...": "card_reward_offered の payload" }}
   ]
 }
 ```
 
-`events` は 1 つのセッションの `card_reward_offered` と `ancient_options_offered` を保存した順に並べたもの。`id` は backend の `events.id`。
+`events` は 1 つのセッションの `card_reward_offered` と `event_options_offered` を保存した順に並べたもの。`id` は backend の `events.id`。
 `event_type` が無い event は、`card_reward_offered` として評価する。
 評価サーバーは、同じプレイヤーの同じ階で先に開いたカード報酬を、後のカード報酬の評価の入力から外す。
 AlphaDefect は、開いて取らずに閉じたカード報酬を、同じ報酬画面のほかの判断の入力に含めずに学習しているためである。
@@ -64,10 +64,11 @@ AlphaDefect は、開いて取らずに閉じたカード報酬を、同じ報�
 | `value` | 局面の勝ちやすさ。大きいほど勝ちやすい。値の範囲はモデルによって違い、-1 から 1 に収まらないことがある |
 | `card_probs` | `card_reward_offered` の結果だけにある。payload の `offered` の順に、各カードを選ぶ確率 |
 | `alternative_probs` | `card_reward_offered` の結果だけにある。payload の `alternatives` の各選択肢を選ぶ確率 |
-| `option_probs` | `ancient_options_offered` の結果だけにある。payload の `options` の順に、各選択肢を選ぶ確率。選べない選択肢 (`is_locked`) は `null` |
+| `option_probs` | `event_options_offered` の結果だけにある。payload の `options` の順に、各選択肢を選ぶ確率。AI の候補に入らない選択肢は `null` |
 
-エンシェントの選択肢では、AI は戦闘の外で使えるポーションを使うことも候補に入れて確率を出す。
-画面に出すのはエンシェントの選択肢だけなので、評価サーバーはポーションを使う候補の確率を除き、選択肢の確率の和が 1 になるように割り直して返す。
+イベントの選択肢では、AI は戦闘の外で使えるポーションを使うことも候補に入れて確率を出す。
+画面に出すのはイベントの選択肢だけなので、評価サーバーはポーションを使う候補の確率を除き、選択肢の確率の和が 1 になるように割り直して返す。
+AI の候補に入らない選択肢は、選べない選択肢 (`is_locked`) と、AlphaDefect のエンジンが候補から除く選択肢 (審判の `DOUBLE_DOWN`。選ぶとランの放棄の確認を出すだけ) である。
 
 | `status` | いつ |
 |---|---|
@@ -75,7 +76,7 @@ AlphaDefect は、開いて取らずに閉じたカード報酬を、同じ報�
 | `unsupported_version` | 評価サーバーが、そのゲームのバージョンの表を持っていない。セッションの `game_version` が無いときも含む |
 | `unsupported_character` | 評価サーバーが、そのキャラクターのモデルを持っていない |
 | `unknown_card` | カード報酬で提示されたカードに、モデルが学習していないカードがある |
-| `unknown_relic` | エンシェントの選択肢でもらえるレリックに、モデルが学習していないレリックがある |
+| `unknown_relic` | イベントの選択肢でもらえるレリックに、モデルが学習していないレリックがある |
 | `invalid_payload` | payload の形が、評価サーバーの知っている形と違う。mod のバージョンが評価サーバーより新しいか古いときに起きる。同じセッションのほかの event は評価する |
 
 ### `GET /healthz`
@@ -96,7 +97,7 @@ backend はカード報酬の評価を `card_reward_evaluations` に、`card_rew
 | `alternative_probs_json` | 評価サーバーの `alternative_probs` を JSON にしたもの |
 | `evaluated_at` | 保存した時刻 |
 
-backend はエンシェントの選択肢の評価を `ancient_evaluations` に、`ancient_options_offered` の event 1 件につき 1 行を保存する。
+backend はイベントの選択肢の評価を `event_evaluations` に、`event_options_offered` (と `ancient_options_offered`) の event 1 件につき 1 行を保存する。
 `event_id`・`status`・`model`・`value`・`evaluated_at` は `card_reward_evaluations` と同じで、確率は `option_probs_json` (評価サーバーの `option_probs` を JSON にしたもの) に保存する。
 
 ## 評価サーバーが持つデータ

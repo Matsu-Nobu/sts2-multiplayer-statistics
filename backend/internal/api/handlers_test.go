@@ -314,6 +314,8 @@ func TestGetSession_FloorSnapshotLatestPerFloor(t *testing.T) {
 			"payload": map[string]any{"offered": []any{}}},
 		{"event_uuid": "ancient-1", "event_type": "ancient_options_offered", "occurred_at": "2026-05-05T00:00:05Z", "floor": 3,
 			"payload": map[string]any{"options": []any{}}},
+		{"event_uuid": "event-1", "event_type": "event_options_offered", "occurred_at": "2026-05-05T00:00:05Z", "floor": 3,
+			"payload": map[string]any{"options": []any{}}},
 	})
 	if res.StatusCode != http.StatusNoContent {
 		t.Fatalf("post status=%d", res.StatusCode)
@@ -331,7 +333,7 @@ func TestGetSession_FloorSnapshotLatestPerFloor(t *testing.T) {
 		}
 		got = append(got, ev.UUID)
 	}
-	// 同じ階の記録は、occurred_at が遅いものを残し、occurred_at が同じなら後に届いたものを残す。card_reward_offered と ancient_options_offered は返さない
+	// 同じ階の記録は、occurred_at が遅いものを残し、occurred_at が同じなら後に届いたものを残す。card_reward_offered とイベントの選択肢は返さない
 	want := []string{"played-1", "played-2", "f1-new", "f2-second", "f3-only"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("events = %v, want %v", got, want)
