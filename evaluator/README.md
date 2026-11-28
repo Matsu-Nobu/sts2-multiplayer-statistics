@@ -1,6 +1,6 @@
 # 評価サーバー
 
-カード報酬の画面を開いた時点の状態 (`card_reward_offered`) を、AlphaDefect の AI で評価する HTTP サーバー。
+カード報酬の画面を開いた時点の状態 (`card_reward_offered`) と、エンシェントの選択肢を画面に出す時点の状態 (`ancient_options_offered`) を、AlphaDefect の AI で評価する HTTP サーバー。
 評価の流れと API は [`docs/spec/card-evaluation.md`](../docs/spec/card-evaluation.md) にある。
 
 ## 構成
@@ -14,7 +14,7 @@
 | `tools/` | 表とモデルを作る道具 |
 | `tests/` | 試験 |
 
-`encode.py` は、AlphaDefect のエンジンの観測の符号化 (`Observation.cs` ほか) のうち、戦闘の外のカード報酬の判断に使う部分を Python に移したもの。
+`encode.py` は、AlphaDefect のエンジンの観測の符号化 (`Observation.cs` ほか) のうち、戦闘の外のカード報酬とイベントの判断に使う部分を Python に移したもの。
 
 ## 開発
 
@@ -44,11 +44,12 @@ AlphaDefect の重み (`.pt`) を ONNX に変換する。変換には PyTorch �
 表は、AlphaDefect のエンジンに `tools/engine-patch/` の変更を当てて書き出す。
 
 1. AlphaDefect の `game-<バージョン>/engine/Sts2Headless/` に、`engine-patch/StatsProbe.cs` を `Engine/` として置き、`engine-patch/engine.diff` を当てる。
-2. `dotnet build -c Release -p:Sts2GameVersion=<バージョン> -p:StsStatsModSrc=<このリポジトリ>/mod/src` でビルドする。mod の `CardRewardPayload.cs` を一緒にビルドし、エンジンの中で mod と同じ payload を作る。
+2. `dotnet build -c Release -p:Sts2GameVersion=<バージョン> -p:StsStatsModSrc=<このリポジトリ>/mod/src` でビルドする。mod の `PlayerStatePayload.cs`・`CardRewardPayload.cs`・`AncientPayload.cs` を一緒にビルドし、エンジンの中で mod と同じ payload を作る。
 3. `tools/dump_tables.py <game フォルダ> <出力フォルダ>` で `tables.json` と `tables.enchanted.json` を書き出す。
 4. `tools/build_enchant_table.py` で `enchant_effects.json` を作り、gzip で圧縮して `data/<バージョン>/` に置く。
 5. AlphaDefect の `engine/catalog/` から `vocab.txt`・`aliases.txt`・`no_downside_relics.txt` を写す。
-6. `tools/collect_reward_states.py` で局面と payload を集め、`tools/compare_encode.py <game フォルダ> <フォルダ> --mod` で、すべての局面の観測がエンジンと一致することを確認する。
+6. `tools/collect_reward_states.py` で局面と payload を集め、`tools/compare_encode.py <game フォルダ> <フォルダ> --mod` で、すべての局面の観測がエンジンと一致することを確認する。エンシェントの選択肢の局面は `--ancient` を付けて集める。戦闘の外で使えるポーションを持った局面は、さらに `--potions` を付けて集める。
+7. `tools/build_fixtures.py` で、集めた局面から `tests/fixtures/` の試験用のデータを作る (カード報酬は `frames`、エンシェントは `ancient.frames`)。
 
 エンジンのいくつかのカードは際限なく強化できるので、`StatsProbe.cs` は強化の回数を 20 で止める。止めないと書き出しが数 GB になる。
 

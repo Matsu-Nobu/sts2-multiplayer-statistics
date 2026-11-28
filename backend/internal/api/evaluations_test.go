@@ -18,14 +18,14 @@ type fakeEvaluator struct {
 	fail  bool
 }
 
-func (f *fakeEvaluator) Evaluate(_ context.Context, gameVersion *string, offers []store.CardRewardOffer) ([]store.CardRewardEvaluation, error) {
+func (f *fakeEvaluator) Evaluate(_ context.Context, gameVersion *string, targets []store.EvaluationTarget) ([]store.Evaluation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ids := []int64{}
-	evals := []store.CardRewardEvaluation{}
-	for _, o := range offers {
+	evals := []store.Evaluation{}
+	for _, o := range targets {
 		ids = append(ids, o.ID)
-		evals = append(evals, store.CardRewardEvaluation{EventID: o.ID, Status: "ok:" + *gameVersion})
+		evals = append(evals, store.Evaluation{EventID: o.ID, EventType: o.EventType, Status: "ok:" + *gameVersion})
 	}
 	f.calls = append(f.calls, ids)
 	if f.fail {
@@ -38,6 +38,14 @@ func offeredEvent(uuid string) map[string]any {
 	return map[string]any{
 		"event_uuid": uuid, "event_type": "card_reward_offered", "occurred_at": "2026-11-26T00:00:00Z",
 		"player_id": "76561199000000000", "floor": 2, "payload": map[string]any{"character_id": "FOOL"},
+	}
+}
+
+func ancientEvent(uuid string) map[string]any {
+	return map[string]any{
+		"event_uuid": uuid, "event_type": "ancient_options_offered", "occurred_at": "2026-11-26T00:00:00Z",
+		"player_id": "76561199000000000", "floor": 1,
+		"payload": map[string]any{"character_id": "FOOL", "event_id": "NEOW", "options": []any{map[string]any{"relic_id": "LOST_COFFER", "is_locked": false}}},
 	}
 }
 
@@ -57,7 +65,8 @@ func postEventsAndWait(t *testing.T, srv *Server, id, token string, events ...ma
 
 func evaluationStatuses(t *testing.T, st *store.Store) map[int64]string {
 	t.Helper()
-	rows, err := st.DB().Query(`SELECT event_id, status FROM card_reward_evaluations`)
+	rows, err := st.DB().Query(`SELECT event_id, status FROM card_reward_evaluations
+		UNION ALL SELECT event_id, status FROM ancient_evaluations`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +83,7 @@ func evaluationStatuses(t *testing.T, st *store.Store) map[int64]string {
 	return out
 }
 
-func TestPostEvents_EvaluatesCardRewards(t *testing.T) {
+func TestPostEvents_Evaluates(t *testing.T) {
 	t.Run("card_reward_offered を保存したら、セッションの全件を評価して保存する", func(t *testing.T) {
 		srv, st := newTestServer(t)
 		ev := &fakeEvaluator{}
@@ -124,27 +133,48 @@ func TestPostEvents_EvaluatesCardRewards(t *testing.T) {
 		}
 	})
 
+	t.Run("ancient_options_offered を保存しても、カード報酬と一緒に全件を評価して保存する", func(t *testing.T) {
+		srv, st := newTestServer(t)
+		ev := &fakeEvaluator{}
+		srv.Evaluator = ev
+		id, token := createSession(t, srv)
+		postEventsAndWait(t, srv, id, token, offeredEvent("a"))
+		postEventsAndWait(t, srv, id, token, ancientEvent("b"))
+
+		if len(ev.calls) != 2 || len(ev.calls[1]) != 2 {
+			t.Fatalf("calls = %v", ev.calls)
+		}
+		var n int
+		if err := st.DB().QueryRow(`SELECT COUNT(*) FROM ancient_evaluations WHERE event_id = ?`, ev.calls[1][1]).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("ancient_evaluations rows = %d, err = %v", n, err)
+		}
+	})
+
 	t.Run("評価サーバーが設定されていなければ評価しない", func(t *testing.T) {
 		srv, st := newTestServer(t)
 		id, token := createSession(t, srv)
-		postEventsAndWait(t, srv, id, token, offeredEvent("a"))
+		postEventsAndWait(t, srv, id, token, offeredEvent("a"), ancientEvent("b"))
 		if got := evaluationStatuses(t, st); len(got) != 0 {
 			t.Fatalf("evaluations = %v", got)
 		}
 	})
 }
 
-func TestGetSession_CardRewardEvaluations(t *testing.T) {
+func TestGetSession_Evaluations(t *testing.T) {
 	t.Run("保存した評価を返す", func(t *testing.T) {
 		srv, _ := newTestServer(t)
 		srv.Evaluator = &fakeEvaluator{}
 		id, token := createSession(t, srv)
-		postEventsAndWait(t, srv, id, token, offeredEvent("a"))
+		postEventsAndWait(t, srv, id, token, offeredEvent("a"), ancientEvent("b"))
 		var doc sessionDoc
 		decodeJSON(t, do(t, srv, http.MethodGet, "/api/sessions/"+id, "", nil), &doc)
 		if len(doc.CardRewardEvaluations) != 1 || doc.CardRewardEvaluations[0].Status != "ok:"+testGameVersion ||
 			*doc.CardRewardEvaluations[0].Floor != 2 {
 			t.Fatalf("card_reward_evaluations = %+v", doc.CardRewardEvaluations)
+		}
+		if len(doc.AncientEvaluations) != 1 || doc.AncientEvaluations[0].AncientID != "NEOW" ||
+			*doc.AncientEvaluations[0].Options[0].RelicID != "LOST_COFFER" || *doc.AncientEvaluations[0].Floor != 1 {
+			t.Fatalf("ancient_evaluations = %+v", doc.AncientEvaluations)
 		}
 	})
 
@@ -154,13 +184,13 @@ func TestGetSession_CardRewardEvaluations(t *testing.T) {
 		res := do(t, srv, http.MethodGet, "/api/sessions/"+id, "", nil)
 		var raw map[string]json.RawMessage
 		decodeJSON(t, res, &raw)
-		if string(raw["card_reward_evaluations"]) != "[]" {
-			t.Fatalf("card_reward_evaluations = %s", raw["card_reward_evaluations"])
+		if string(raw["card_reward_evaluations"]) != "[]" || string(raw["ancient_evaluations"]) != "[]" {
+			t.Fatalf("card_reward_evaluations = %s, ancient_evaluations = %s", raw["card_reward_evaluations"], raw["ancient_evaluations"])
 		}
 	})
 }
 
-func TestEvaluatePendingCardRewards(t *testing.T) {
+func TestEvaluatePending(t *testing.T) {
 	t.Run("評価が欠けたセッションだけを評価し、評価済みのセッションは送らない", func(t *testing.T) {
 		srv, st := newTestServer(t)
 		ev := &fakeEvaluator{}
@@ -169,11 +199,11 @@ func TestEvaluatePendingCardRewards(t *testing.T) {
 		postEventsAndWait(t, srv, done, doneToken, offeredEvent("done-a"))
 		ev.fail = true
 		pending, pendingToken := createSession(t, srv)
-		postEventsAndWait(t, srv, pending, pendingToken, offeredEvent("pending-a"), offeredEvent("pending-b"))
+		postEventsAndWait(t, srv, pending, pendingToken, offeredEvent("pending-a"), ancientEvent("pending-b"))
 		ev.fail = false
 		ev.calls = nil
 
-		n, err := srv.EvaluatePendingCardRewards(t.Context())
+		n, err := srv.EvaluatePending(t.Context())
 
 		if err != nil || n != 1 {
 			t.Fatalf("sessions=%d err=%v", n, err)
@@ -194,7 +224,7 @@ func TestEvaluatePendingCardRewards(t *testing.T) {
 		postEventsAndWait(t, srv, id, token, offeredEvent("a"))
 		ev.calls = nil
 
-		n, err := srv.EvaluatePendingCardRewards(t.Context())
+		n, err := srv.EvaluatePending(t.Context())
 
 		if err != nil || n != 0 || len(ev.calls) != 0 {
 			t.Fatalf("sessions=%d err=%v calls=%v", n, err, ev.calls)
@@ -204,7 +234,7 @@ func TestEvaluatePendingCardRewards(t *testing.T) {
 	t.Run("評価サーバーが設定されていなければ何もしない", func(t *testing.T) {
 		srv, _ := newTestServer(t)
 
-		n, err := srv.EvaluatePendingCardRewards(t.Context())
+		n, err := srv.EvaluatePending(t.Context())
 
 		if err != nil || n != 0 {
 			t.Fatalf("sessions=%d err=%v", n, err)

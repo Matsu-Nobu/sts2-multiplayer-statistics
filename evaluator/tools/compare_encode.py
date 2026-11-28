@@ -49,8 +49,11 @@ for bin_path in sorted(probe.glob("*.bin")):
             if fk["floor"] != opened_floor:
                 opened, opened_floor = [], fk["floor"]
             mod = fk["mod"]
-            fk = from_mod.facts(mod, fk["floor"], no_downside, opened)
-            opened.append(from_mod.offered_ids(mod))
+            if "event_id" in mod:      # エンシェントの選択肢（collect_reward_states.py --ancient）
+                fk = from_mod.ancient_facts(mod, fk["floor"])
+            else:
+                fk = from_mod.facts(mod, fk["floor"], no_downside, opened)
+                opened.append(from_mod.offered_ids(mod))
         got = enc.encode(fk)
         n_frames += 1
         bad = []

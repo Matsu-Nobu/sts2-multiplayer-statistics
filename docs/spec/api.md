@@ -242,6 +242,7 @@ Content-Type: application/json
 | `run_start` | `character_id`, `character_name` (表示名), `ascension`, `seed`, `game_mode`, `player_name` (空ならサーバはプレイヤー名を書き換えない), `hp`, `max_hp`, `gold` (ラン開始時点) | 各プレイヤー (人数分送る) | floor のみ |
 | `floor_snapshot` | 「floor_snapshot」 | 空 | floor のみ |
 | `card_reward_offered` | 「card_reward_offered」 | 報酬を選ぶプレイヤー | floor のみ |
+| `ancient_options_offered` | 「ancient_options_offered」 | エンシェントの選択肢を選ぶプレイヤー | floor のみ |
 | `item_purchased` | `item_kind`, `card_id?`, `card_name?`, `card_rarity?`, `is_upgraded?`, `relic_id?`, `relic_name?`, `potion_id?`, `potion_name?`, `gold_spent` | 購入者 | floor のみ |
 | `run_end` | `outcome` (`victory`/`death`/`abandoned`), `final_floor`, `final_hp` (`{ player_id: hp }`), `badges` (`{ player_id: [{ id, name, description, rarity }] }`) | 空 | floor のみ |
 | `combat_start` | `combat_index`, `encounter_id`, `encounter_name`, `room_type` (`Monster`/`Elite`/`Boss`) | 空 | floor + combat_index |
@@ -314,7 +315,7 @@ mod はゲームが持っている値を読んで送るだけで、計算はし�
   "unknown_room_odds": { "monster": 0.1, "treasure": 0.02, "shop": 0.03 },
   "potion_reward_odds": 0.4,
   "potion_slots": 3,
-  "potions": [{ "potion_id": "FIRE_POTION", "slot": 0 }],
+  "potions": [{ "potion_id": "FIRE_POTION", "slot": 0, "usable": false }],
   "card_shop_removals_used": 0,
   "deck":   [reward_card],
   "relics": [reward_relic],
@@ -332,6 +333,7 @@ mod はゲームが持っている値を読んで送るだけで、計算はし�
 | `room_type` | 今の部屋の種類 (`Monster` / `Elite` / `Boss` / `Event` など) |
 | `unknown_room_odds` | ハテナの部屋が、普通戦・宝箱・商店になる今の確率 |
 | `potion_reward_odds` | 戦闘の報酬にポーションが出る今の確率 |
+| `potions` | 持っているポーションと、そのポーションの枠の位置 (`slot`)。`usable` は、戦闘の外で今すぐ使えるか (ゲームの `Usage` が `AnyTime` で、ゲームが使わせる状態か) |
 | `card_shop_removals_used` | 商店でカードを削除した回数 |
 | `rooms_this_act` | 今の幕でこれまでに入った部屋 (今の部屋を含む)。`model_id` は遭遇かイベントで、無ければ省く |
 | `offered` | このカード報酬のカード (画面の並び順) |
@@ -357,6 +359,44 @@ mod はゲームが持っている値を読んで送るだけで、計算はし�
 
 `reward_relic` は `{ "relic_id", "counter", "show_counter", "used_up", "wax", "melted", "status", "max_hp" }`。
 `counter` は画面のカウンターの値、`status` は `Normal` / `Active` / `Disabled`、`max_hp` はワッピーの最大 HP (ほかのレリックでは省く)。
+
+#### ancient_options_offered
+
+エンシェント (ネオーや各幕の始めのエンシェント) が選択肢を画面に出す時点の、そのプレイヤーの状態の写し。評価サーバーは、この記録から AI の評価の入力を作る (`card-evaluation.md`)。
+`card_reward_offered` と同じく、mod はゲームが持っている値を読んで送るだけで、値の無い項目は省く。
+
+選べる選択肢が 2 つ以上あるページを出すたびに 1 件送る。セーブから再開して同じエンシェントの部屋に戻ったときも、もう 1 件送る。
+`player_id` は選択肢を選ぶプレイヤー、`floor` は今の階。マルチプレイでは、ホストの PC が全員分を送る。
+
+`GET /api/sessions/{id}` は、この event を返さない。web は使わず、1 件が数 KB あるためである。
+
+payload は、`card_reward_offered` の `character_id` から `rooms_this_act` までと同じ項目に、次の項目を足したもの。
+
+```json
+{
+  "character_id": "DEFECT", "...": "card_reward_offered と同じ",
+  "event_id": "NEOW",
+  "event_vars": [],
+  "options": [
+    { "text_key": "NEOW.pages.INITIAL.options.LEAFY_POULTICE", "is_locked": false, "is_proceed": false,
+      "relic_id": "LEAFY_POULTICE", "description_vars": [{ "name": "MaxHp", "value": 12 }, { "name": "IsMultiplayer", "value": 0 }] },
+    { "text_key": "TANX.pages.INITIAL.options.CLAWS", "is_locked": false, "is_proceed": false,
+      "relic_id": "CLAWS", "description_vars": [{ "name": "Cards", "value": 6 }],
+      "hover_card": { "card_id": "MAUL", "upgrade_level": 0, "...": "reward_card" } }
+  ]
+}
+```
+
+| フィールド | 中身 |
+|---|---|
+| `event_id` | エンシェントの ID (`NEOW`・`PAEL` など) |
+| `event_vars` | エンシェント全体の変数の名前と値 (ゲームの `EventModel.DynamicVars`、定義の順) |
+| `options` | 画面に出す選択肢 (画面の並び順) |
+| `options[].text_key` | 選択肢の文字列のキー (ゲームの `EventOption.TextKey`) |
+| `options[].is_locked` / `is_proceed` | 選べない選択肢か、先へ進むだけの選択肢か |
+| `options[].relic_id` | 選択肢でもらえるレリック。無ければ省く |
+| `options[].description_vars` | 選択肢の説明文の変数のうち、数値として出るものの名前と値 (定義の順、真偽値は 1 か 0) |
+| `options[].hover_card` / `hover_relic` / `hover_potion_id` | 選択肢にマウスを載せると出る説明のうち、最初のカード (`reward_card`)・レリック (`reward_relic`。選択肢でもらえるレリックは除く)・ポーション。どれも無ければ省く |
 
 #### 戦闘内（turn-scoped）
 
@@ -504,6 +544,11 @@ ETag は `(session_id, events の最新 received_at, events 件数, events の i
       "offered": [{ "card_id": "CHO_BARBS", "upgrade_level": 0, "enchanted": false }],
       "alternatives": ["Skip"],
       "status": "ok", "card_probs": [0.9996], "alternative_probs": { "Skip": 0.0 } }
+  ],
+  "ancient_evaluations": [
+    { "event_id": 120, "player_id": "76561199204788207", "floor": 1, "ancient_id": "NEOW",
+      "options": [{ "relic_id": "LOST_COFFER", "is_locked": false }, { "relic_id": "GOLDEN_PEARL", "is_locked": true }],
+      "status": "ok", "option_probs": [1.0, null] }
   ]
 }
 ```
@@ -513,6 +558,10 @@ ETag は `(session_id, events の最新 received_at, events 件数, events の i
 `card_reward_evaluations` は、カード報酬の AI の評価 ([`card-evaluation.md`](./card-evaluation.md))。評価を保存した `card_reward_offered` 1 件につき 1 要素を、event の id の順に返す。
 `offered` と `alternatives` は `card_reward_offered` の payload から取る。`offered` の各カードは、ID・強化の回数・エンチャントが付いているかだけを持つ。
 `status` が `ok` でなければ、`card_probs` と `alternative_probs` は無い。評価が無いセッションでは空の配列。
+
+`ancient_evaluations` は、エンシェントの選択肢の AI の評価。評価を保存した `ancient_options_offered` 1 件につき 1 要素を、event の id の順に返す。
+`ancient_id` と `options` は `ancient_options_offered` の payload の `event_id` と `options` から取る。`options` の各選択肢は、もらえるレリックと選べないかだけを持つ。
+`option_probs` は `options` の順の確率で、選べない選択肢は `null`。`status` が `ok` でなければ `option_probs` は無い。評価が無いセッションでは空の配列。
 
 `events` は `(combat_index, turn_number, sequence, occurred_at, id)` 順（NULL の combat_index は最後）。WebUI はクライアント側で集計・rDPS 算出・タイムライン構築を行う。
 

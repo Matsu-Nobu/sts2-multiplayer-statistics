@@ -1,12 +1,15 @@
 """Evaluator.evaluate と HTTP の入り口の試験。models/ に ONNX のモデルが要る (README.md「モデルの作り方」)。"""
 import copy
+import gzip
 import http.client
 import json
+import math
 import threading
 import unittest
 from pathlib import Path
 
-from sts2eval.evaluate import INVALID_PAYLOAD, OK, UNKNOWN_CARD, UNSUPPORTED_CHARACTER, UNSUPPORTED_VERSION, Evaluator
+from sts2eval.evaluate import (INVALID_PAYLOAD, OK, UNKNOWN_CARD, UNKNOWN_RELIC, UNSUPPORTED_CHARACTER, UNSUPPORTED_VERSION,
+                               Evaluator)
 from sts2eval.server import DualStackServer, make_handler
 
 HERE = Path(__file__).parent
@@ -18,8 +21,17 @@ VERSION = "v0.114.0"
 GAME_EVENT = json.loads((HERE / "fixtures" / "game_event_fool_f2.json").read_text(encoding="utf-8"))
 
 
+# エンジンで集めた、ディフェクトのネオーの選択肢の局面 (fixtures/DEFECT.ancient.frames.jsonl.gz の先頭)。
+# 選択肢は LOST_COFFER・NEOWS_TALISMAN・LEAFY_POULTICE で、戦闘の外で使えるポーションを 2 つ持っている
+ANCIENT_PAYLOAD = json.loads(next(gzip.open(HERE / "fixtures" / "DEFECT.ancient.frames.jsonl.gz", "rt")))["mod"]
+
+
 def event(payload: dict, id_: int = 1, floor: int = 2) -> dict:
     return {"id": id_, "player_id": GAME_EVENT["player_id"], "floor": floor, "payload": payload}
+
+
+def ancient_event(payload: dict, id_: int = 1) -> dict:
+    return {**event(payload, id_, floor=1), "event_type": "ancient_options_offered"}
 
 
 class EvaluateTest(unittest.TestCase):
@@ -35,7 +47,7 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual(list(r["alternative_probs"]), ["Skip"])
         self.assertAlmostEqual(sum(r["card_probs"]) + sum(r["alternative_probs"].values()), 1.0, places=6)
         self.assertEqual(max(range(3), key=lambda i: r["card_probs"][i]), 1)  # CHO_BARBS
-        self.assertTrue(-1.0 <= r["value"] <= 1.0)
+        self.assertTrue(math.isfinite(r["value"]))
 
     def test_unsupported_version(self):
         [r] = self.evaluator.evaluate("v0.0.0", [event(GAME_EVENT["payload"])])
@@ -80,6 +92,34 @@ class EvaluateTest(unittest.TestCase):
         # 先に開いたカード報酬は入力から外れるので、同じ階で先に開いたときだけ評価が変わる
         self.assertNotEqual(alone["value"], after_first["value"])
         self.assertEqual(alone["value"], other_floor["value"])
+
+    def test_ancient_options(self):
+        [r] = self.evaluator.evaluate(VERSION, [ancient_event(ANCIENT_PAYLOAD)])
+        self.assertEqual((r["status"], r["model"]), (OK, "student_e_v165018"))
+        # ポーションを使う候補の確率は除き、選択肢の確率だけで和が 1 になる
+        self.assertEqual(len(r["option_probs"]), 3)
+        self.assertAlmostEqual(sum(r["option_probs"]), 1.0, places=6)
+        self.assertTrue(math.isfinite(r["value"]))
+        self.assertNotIn("card_probs", r)
+
+    def test_ancient_locked_option(self):
+        # 選べない選択肢は AI の候補に入らないので、その位置の確率は None になり、残りの選択肢で和が 1 になる
+        payload = copy.deepcopy(ANCIENT_PAYLOAD)
+        payload["options"][1]["is_locked"] = True
+        [r] = self.evaluator.evaluate(VERSION, [ancient_event(payload)])
+        self.assertIsNone(r["option_probs"][1])
+        self.assertAlmostEqual(r["option_probs"][0] + r["option_probs"][2], 1.0, places=6)
+
+    def test_ancient_relic_added_after_training(self):
+        # BYRDINE は、ディフェクトのモデルの語彙 (2,286) より後の ID を持つ
+        payload = copy.deepcopy(ANCIENT_PAYLOAD)
+        payload["options"][0]["relic_id"] = "BYRDINE"
+        [r] = self.evaluator.evaluate(VERSION, [ancient_event(payload)])
+        self.assertEqual(r, {"id": 1, "status": UNKNOWN_RELIC, "model": "student_e_v165018"})
+
+    def test_unknown_event_type(self):
+        [r] = self.evaluator.evaluate(VERSION, [{**event(GAME_EVENT["payload"]), "event_type": "rest_site_offered"}])
+        self.assertEqual(r, {"id": 1, "status": INVALID_PAYLOAD})
 
 
 class ServerTest(unittest.TestCase):

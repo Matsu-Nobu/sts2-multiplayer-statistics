@@ -30,11 +30,11 @@ func evaluatorStub(t *testing.T, status int, body string, got *map[string]any) *
 	return &Client{URL: srv.URL + "/", Client: srv.Client()}
 }
 
-func offers() []store.CardRewardOffer {
+func offers() []store.EvaluationTarget {
 	player, floor := "76561190000000001", 2
-	return []store.CardRewardOffer{
-		{ID: 10, PlayerID: &player, Floor: &floor, Payload: json.RawMessage(`{"character_id":"FOOL"}`)},
-		{ID: 11, PlayerID: &player, Floor: &floor, Payload: json.RawMessage(`{"character_id":"FOOL"}`)},
+	return []store.EvaluationTarget{
+		{ID: 10, EventType: store.EventCardRewardOffered, PlayerID: &player, Floor: &floor, Payload: json.RawMessage(`{"character_id":"FOOL"}`)},
+		{ID: 11, EventType: store.EventAncientOptionsOffered, PlayerID: &player, Floor: &floor, Payload: json.RawMessage(`{"character_id":"FOOL"}`)},
 	}
 }
 
@@ -45,7 +45,7 @@ func TestClientEvaluate(t *testing.T) {
 		var got map[string]any
 		c := evaluatorStub(t, 200, `{"results":[
 			{"id":10,"status":"ok","model":"fool_ema_v24181","value":-0.3,"card_probs":[0.2,0.8],"alternative_probs":{"Skip":0}},
-			{"id":11,"status":"unknown_card","model":"fool_ema_v24181"}]}`, &got)
+			{"id":11,"status":"ok","model":"fool_ema_v24181","value":1.2,"option_probs":[0.4,null,0.6]}]}`, &got)
 		evals, err := c.Evaluate(context.Background(), &version, offers())
 		if err != nil {
 			t.Fatal(err)
@@ -55,16 +55,36 @@ func TestClientEvaluate(t *testing.T) {
 		}
 		events := got["events"].([]any)
 		first := events[0].(map[string]any)
-		if len(events) != 2 || first["id"] != float64(10) || first["floor"] != float64(2) ||
+		if len(events) != 2 || first["id"] != float64(10) || first["floor"] != float64(2) || first["event_type"] != "card_reward_offered" ||
 			first["player_id"] != "76561190000000001" || first["payload"].(map[string]any)["character_id"] != "FOOL" {
 			t.Errorf("events = %v", events)
 		}
-		if evals[0].Status != "ok" || *evals[0].Value != -0.3 || string(evals[0].CardProbs) != "[0.2,0.8]" ||
-			string(evals[0].AlternativeProbs) != `{"Skip":0}` || *evals[0].Model != "fool_ema_v24181" {
+		if second := events[1].(map[string]any); second["event_type"] != "ancient_options_offered" {
+			t.Errorf("events[1] = %v", second)
+		}
+		if evals[0].EventType != store.EventCardRewardOffered || evals[0].Status != "ok" || *evals[0].Value != -0.3 ||
+			string(evals[0].CardProbs) != "[0.2,0.8]" || string(evals[0].AlternativeProbs) != `{"Skip":0}` ||
+			evals[0].OptionProbs != nil || *evals[0].Model != "fool_ema_v24181" {
 			t.Errorf("evals[0] = %+v", evals[0])
 		}
-		if evals[1].EventID != 11 || evals[1].Status != "unknown_card" || evals[1].Value != nil || evals[1].CardProbs != nil || evals[1].AlternativeProbs != nil {
+		// 結果の種類は、送った event の種類を写す
+		if evals[1].EventID != 11 || evals[1].EventType != store.EventAncientOptionsOffered || evals[1].Status != "ok" ||
+			string(evals[1].OptionProbs) != "[0.4,null,0.6]" || evals[1].CardProbs != nil || evals[1].AlternativeProbs != nil {
 			t.Errorf("evals[1] = %+v", evals[1])
+		}
+	})
+
+	t.Run("ok でない結果は確率を持たない", func(t *testing.T) {
+		c := evaluatorStub(t, 200, `{"results":[{"id":10,"status":"unknown_card","model":"fool_ema_v24181"},
+			{"id":11,"status":"unknown_relic","model":"fool_ema_v24181","option_probs":null}]}`, nil)
+		evals, err := c.Evaluate(context.Background(), &version, offers())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range evals {
+			if e.Value != nil || e.CardProbs != nil || e.AlternativeProbs != nil || e.OptionProbs != nil {
+				t.Errorf("eval = %+v", e)
+			}
 		}
 	})
 

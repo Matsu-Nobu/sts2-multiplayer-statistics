@@ -46,7 +46,7 @@ internal static class CardRewardRecorder
             var player = cardReward.Player;
             Lifecycle.Track(player.RunState);
             var set = LastOffered.TryGetValue(player, out var s) ? s : null;
-            EventBuffer.EmitGlobalEvent("card_reward_offered", Identity.Of(player), CardRewardPayload.Build(cardReward, __result, set));
+            EventBuffer.EmitGlobalEvent("card_reward_offered", Identity.Of(player), new CardRewardPayload(cardReward, __result, set));
         }
         catch (Exception ex) { Log.Error($"[StsStats] CardRewardAlternative.Generate postfix error: {ex.Message}"); }
     }

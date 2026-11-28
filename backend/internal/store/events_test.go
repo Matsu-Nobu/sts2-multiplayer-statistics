@@ -168,18 +168,27 @@ func TestComputeSessionETag(t *testing.T) {
 		}
 	})
 
-	t.Run("カード報酬の評価を保存したら変わる", func(t *testing.T) {
-		st := openTestStore(t, "s1")
-		mustInsert(t, st, offerInput("s1", "a", 2, `{}`))
-		_, offers, _ := st.CardRewardOffers(ctx, "s1")
-		before := etag(t, st)
-		if err := st.InsertCardRewardEvaluations(ctx, []CardRewardEvaluation{{EventID: offers[0].ID, Status: "ok"}}, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		if after := etag(t, st); before == after {
-			t.Errorf("ETag did not change after an evaluation was stored: %s", after)
-		}
-	})
+	for _, c := range []struct {
+		name  string
+		input func(session, uuid string, floor int, payload string) EventInput
+		kind  string
+	}{
+		{"カード報酬の評価を保存したら変わる", offerInput, EventCardRewardOffered},
+		{"エンシェントの評価を保存したら変わる", ancientInput, EventAncientOptionsOffered},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := openTestStore(t, "s1")
+			mustInsert(t, st, c.input("s1", "a", 2, `{}`))
+			_, targets, _ := st.EvaluationTargets(ctx, "s1")
+			before := etag(t, st)
+			if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: targets[0].ID, EventType: c.kind, Status: "ok"}}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if after := etag(t, st); before == after {
+				t.Errorf("ETag did not change after an evaluation was stored: %s", after)
+			}
+		})
+	}
 }
 
 func TestMigrationDedupFloorSnapshots(t *testing.T) {

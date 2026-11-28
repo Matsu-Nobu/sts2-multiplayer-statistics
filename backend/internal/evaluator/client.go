@@ -1,4 +1,4 @@
-// Package evaluator は、カード報酬を AI で評価する評価サーバー (evaluator/) を呼ぶ (docs/spec/card-evaluation.md)。
+// Package evaluator は、カード報酬とエンシェントの選択肢を AI で評価する評価サーバー (evaluator/) を呼ぶ (docs/spec/card-evaluation.md)。
 package evaluator
 
 import (
@@ -15,7 +15,7 @@ import (
 
 // Evaluator は評価サーバーを呼ぶ。テストでは差し替える。
 type Evaluator interface {
-	Evaluate(ctx context.Context, gameVersion *string, offers []store.CardRewardOffer) ([]store.CardRewardEvaluation, error)
+	Evaluate(ctx context.Context, gameVersion *string, targets []store.EvaluationTarget) ([]store.Evaluation, error)
 }
 
 // Client は評価サーバーの POST /evaluate を呼ぶ。
@@ -25,8 +25,8 @@ type Client struct {
 }
 
 type request struct {
-	GameVersion *string                 `json:"game_version"`
-	Events      []store.CardRewardOffer `json:"events"`
+	GameVersion *string                  `json:"game_version"`
+	Events      []store.EvaluationTarget `json:"events"`
 }
 
 type result struct {
@@ -36,10 +36,11 @@ type result struct {
 	Value            *float64        `json:"value"`
 	CardProbs        json.RawMessage `json:"card_probs"`
 	AlternativeProbs json.RawMessage `json:"alternative_probs"`
+	OptionProbs      json.RawMessage `json:"option_probs"`
 }
 
-func (c *Client) Evaluate(ctx context.Context, gameVersion *string, offers []store.CardRewardOffer) ([]store.CardRewardEvaluation, error) {
-	body, err := json.Marshal(request{GameVersion: gameVersion, Events: offers})
+func (c *Client) Evaluate(ctx context.Context, gameVersion *string, targets []store.EvaluationTarget) ([]store.Evaluation, error) {
+	body, err := json.Marshal(request{GameVersion: gameVersion, Events: targets})
 	if err != nil {
 		return nil, err
 	}
@@ -64,17 +65,17 @@ func (c *Client) Evaluate(ctx context.Context, gameVersion *string, offers []sto
 		return nil, fmt.Errorf("evaluator: decode response: %w", err)
 	}
 	// 評価サーバーは events と同じ順に 1 件ずつ返す。数か id が合わない応答は保存しない
-	if len(out.Results) != len(offers) {
-		return nil, fmt.Errorf("evaluator: %d results for %d events", len(out.Results), len(offers))
+	if len(out.Results) != len(targets) {
+		return nil, fmt.Errorf("evaluator: %d results for %d events", len(out.Results), len(targets))
 	}
-	evals := make([]store.CardRewardEvaluation, len(out.Results))
+	evals := make([]store.Evaluation, len(out.Results))
 	for i, r := range out.Results {
-		if r.ID != offers[i].ID || r.Status == "" {
-			return nil, fmt.Errorf("evaluator: result %d has id %d status %q, want id %d", i, r.ID, r.Status, offers[i].ID)
+		if r.ID != targets[i].ID || r.Status == "" {
+			return nil, fmt.Errorf("evaluator: result %d has id %d status %q, want id %d", i, r.ID, r.Status, targets[i].ID)
 		}
-		evals[i] = store.CardRewardEvaluation{
-			EventID: r.ID, Status: r.Status, Model: r.Model, Value: r.Value,
-			CardProbs: nonNull(r.CardProbs), AlternativeProbs: nonNull(r.AlternativeProbs),
+		evals[i] = store.Evaluation{
+			EventID: r.ID, EventType: targets[i].EventType, Status: r.Status, Model: r.Model, Value: r.Value,
+			CardProbs: nonNull(r.CardProbs), AlternativeProbs: nonNull(r.AlternativeProbs), OptionProbs: nonNull(r.OptionProbs),
 		}
 	}
 	return evals, nil

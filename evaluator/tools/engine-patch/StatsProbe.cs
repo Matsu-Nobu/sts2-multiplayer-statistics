@@ -245,15 +245,26 @@ public sealed partial class Observation
             offered = d.Choices.Where(c => c.Kind == ActionKind.PickCardReward).Select(c => CardFact((CardModel)c.A!)).ToList(),
             alternatives = d.Choices.Where(c => c.Kind == ActionKind.CardRewardAlt).Select(c => c.Key).ToList(),
             other_rewards = OtherRewards(d),
-            // mod が送る payload（mod と同じコード）。報酬画面から開いたカード報酬のときだけ作れる
+            // mod が送る payload（mod と同じコード）。カード報酬は報酬画面から開いたときだけ作れる
             // mod の PayloadJson と同じく、値の無い項目を省いた JSON にする
-            mod = RewardsFlow.ActiveChoice is MegaCrit.Sts2.Core.Rewards.CardReward cr && FakeScreens.CardReward is { } pcr
-                ? JsonDocument.Parse(JsonSerializer.Serialize(StsStats.CardRewardPayload.Build(cr, pcr.Alternatives, RewardsFlow.ActiveSet),
+            // エンシェントの選択肢の判断では ancient_options_offered の payload を作る
+            mod = ModPayload(d) is { } payload
+                ? JsonDocument.Parse(JsonSerializer.Serialize(payload,
                     new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull })).RootElement
                 : (JsonElement?)null,
             // ここから下は mod が送らない。サーバー側の変換の結果と比べるために、エンジンが計算した値を書く。
             engine = new { visited, removal_price = RemovalPrice(me), selected = d.Selected, shown = d.Shown.Count, locked = d.Locked.Count },
         };
         File.AppendAllText(path, JsonSerializer.Serialize(facts) + "\n");
+    }
+
+    /// <summary>この判断の局面で mod が送る payload。mod が送らない判断なら null。</summary>
+    static object? ModPayload(Decision d)
+    {
+        if (d.Kind == DecisionKind.CardReward && RewardsFlow.ActiveChoice is MegaCrit.Sts2.Core.Rewards.CardReward cr && FakeScreens.CardReward is { } pcr)
+            return new StsStats.CardRewardPayload(cr, pcr.Alternatives, RewardsFlow.ActiveSet);
+        if (d.Kind == DecisionKind.Event && RunManager.Instance.EventSynchronizer.GetLocalEvent() is MegaCrit.Sts2.Core.Models.AncientEventModel a)
+            return new StsStats.AncientPayload(a, a.CurrentOptions);
+        return null;
     }
 }

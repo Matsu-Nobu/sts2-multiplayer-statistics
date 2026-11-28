@@ -16,6 +16,12 @@ func offerInput(session, uuid string, floor int, payload string) EventInput {
 	}
 }
 
+func ancientInput(session, uuid string, floor int, payload string) EventInput {
+	in := offerInput(session, uuid, floor, payload)
+	in.EventType = "ancient_options_offered"
+	return in
+}
+
 func mustInsert(t *testing.T, st *Store, in EventInput) {
 	t.Helper()
 	if _, err := st.InsertEvent(context.Background(), in); err != nil {
@@ -23,7 +29,7 @@ func mustInsert(t *testing.T, st *Store, in EventInput) {
 	}
 }
 
-func TestCardRewardOffers(t *testing.T) {
+func TestEvaluationTargets(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("評価していない event があれば、評価済みも含めて保存した順に全件を返す", func(t *testing.T) {
@@ -32,15 +38,15 @@ func TestCardRewardOffers(t *testing.T) {
 		mustInsert(t, st, offerInput("s2", "other-session", 2, `{"n":9}`))
 		mustInsert(t, st, snapshotInput("s1", "snap", "2026-11-26T00:00:00Z", 2))
 		mustInsert(t, st, offerInput("s1", "b", 3, `{"n":2}`))
-		_, first, err := st.CardRewardOffers(ctx, "s1")
+		_, first, err := st.EvaluationTargets(ctx, "s1")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.InsertCardRewardEvaluations(ctx, []CardRewardEvaluation{{EventID: first[0].ID, Status: "ok"}}, time.Now()); err != nil {
+		if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: first[0].ID, EventType: EventCardRewardOffered, Status: "ok"}}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 
-		_, offers, err := st.CardRewardOffers(ctx, "s1")
+		_, offers, err := st.EvaluationTargets(ctx, "s1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,13 +61,46 @@ func TestCardRewardOffers(t *testing.T) {
 	t.Run("すべて評価済みなら何も返さない", func(t *testing.T) {
 		st := openTestStore(t, "s1")
 		mustInsert(t, st, offerInput("s1", "a", 2, `{}`))
-		_, offers, _ := st.CardRewardOffers(ctx, "s1")
-		if err := st.InsertCardRewardEvaluations(ctx, []CardRewardEvaluation{{EventID: offers[0].ID, Status: "ok"}}, time.Now()); err != nil {
+		_, offers, _ := st.EvaluationTargets(ctx, "s1")
+		if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: offers[0].ID, EventType: EventCardRewardOffered, Status: "ok"}}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		_, offers, err := st.CardRewardOffers(ctx, "s1")
+		_, offers, err := st.EvaluationTargets(ctx, "s1")
 		if err != nil || offers != nil {
 			t.Fatalf("offers = %+v, err = %v", offers, err)
+		}
+	})
+
+	t.Run("エンシェントの event も、種類を付けてカード報酬と保存した順に返す", func(t *testing.T) {
+		st := openTestStore(t, "s1")
+		mustInsert(t, st, ancientInput("s1", "a", 1, `{"n":1}`))
+		mustInsert(t, st, offerInput("s1", "b", 2, `{"n":2}`))
+		_, targets, err := st.EvaluationTargets(ctx, "s1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(targets) != 2 || targets[0].EventType != EventAncientOptionsOffered || targets[1].EventType != EventCardRewardOffered {
+			t.Fatalf("targets = %+v", targets)
+		}
+	})
+
+	t.Run("評価していないのがエンシェントの event だけでも、全件を返す", func(t *testing.T) {
+		st := openTestStore(t, "s1")
+		mustInsert(t, st, offerInput("s1", "a", 2, `{}`))
+		_, targets, _ := st.EvaluationTargets(ctx, "s1")
+		if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: targets[0].ID, EventType: EventCardRewardOffered, Status: "ok"}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		mustInsert(t, st, ancientInput("s1", "b", 1, `{}`))
+		_, targets, err := st.EvaluationTargets(ctx, "s1")
+		if err != nil || len(targets) != 2 {
+			t.Fatalf("targets = %+v, err = %v", targets, err)
+		}
+		if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: targets[1].ID, EventType: EventAncientOptionsOffered, Status: "ok"}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, targets, err = st.EvaluationTargets(ctx, "s1"); err != nil || targets != nil {
+			t.Fatalf("after both evaluated: targets = %+v, err = %v", targets, err)
 		}
 	})
 
@@ -72,31 +111,31 @@ func TestCardRewardOffers(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustInsert(t, st, offerInput("s1", "a", 2, `{}`))
-		got, _, err := st.CardRewardOffers(ctx, "s1")
+		got, _, err := st.EvaluationTargets(ctx, "s1")
 		if err != nil || got == nil || *got != v {
 			t.Fatalf("game version = %v, err = %v", got, err)
 		}
 	})
 }
 
-func TestInsertCardRewardEvaluations(t *testing.T) {
+func TestInsertEvaluations(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t, "s1")
 	mustInsert(t, st, offerInput("s1", "a", 2, `{}`))
 	mustInsert(t, st, offerInput("s1", "b", 2, `{}`))
-	_, offers, _ := st.CardRewardOffers(ctx, "s1")
+	_, offers, _ := st.EvaluationTargets(ctx, "s1")
 	model, value := "fool_ema_v24181", -0.32
 	at := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	err := st.InsertCardRewardEvaluations(ctx, []CardRewardEvaluation{
-		{EventID: offers[0].ID, Status: "ok", Model: &model, Value: &value,
+	err := st.InsertEvaluations(ctx, []Evaluation{
+		{EventID: offers[0].ID, EventType: EventCardRewardOffered, Status: "ok", Model: &model, Value: &value,
 			CardProbs: json.RawMessage(`[0.1,0.9]`), AlternativeProbs: json.RawMessage(`{"Skip":0}`)},
-		{EventID: offers[1].ID, Status: "unknown_card", Model: &model},
+		{EventID: offers[1].ID, EventType: EventCardRewardOffered, Status: "unknown_card", Model: &model},
 	}, at)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 保存済みの結果は上書きしない
-	if err := st.InsertCardRewardEvaluations(ctx, []CardRewardEvaluation{{EventID: offers[0].ID, Status: "unsupported_version"}}, at); err != nil {
+	if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: offers[0].ID, EventType: EventCardRewardOffered, Status: "unsupported_version"}}, at); err != nil {
 		t.Fatal(err)
 	}
 
@@ -123,12 +162,38 @@ func TestInsertCardRewardEvaluations(t *testing.T) {
 		t.Errorf("unknown_card row = %+v", got)
 	}
 
+	t.Run("エンシェントの評価は ancient_evaluations に保存する", func(t *testing.T) {
+		mustInsert(t, st, ancientInput("s1", "c", 1, `{}`))
+		_, targets, _ := st.EvaluationTargets(ctx, "s1")
+		id := targets[2].ID
+		if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: id, EventType: EventAncientOptionsOffered, Status: "ok",
+			Model: &model, Value: &value, OptionProbs: json.RawMessage(`[0.2,null,0.8]`)}}, at); err != nil {
+			t.Fatal(err)
+		}
+		var status, probs, evaluatedAt string
+		err := st.DB().QueryRow(`SELECT status, option_probs_json, evaluated_at FROM ancient_evaluations WHERE event_id = ?`, id).
+			Scan(&status, &probs, &evaluatedAt)
+		if err != nil || status != "ok" || probs != `[0.2,null,0.8]` || evaluatedAt != "2026-11-26T12:00:00Z" {
+			t.Fatalf("row = %s %s %s, err = %v", status, probs, evaluatedAt, err)
+		}
+		var n int
+		if err := st.DB().QueryRow(`SELECT COUNT(*) FROM card_reward_evaluations WHERE event_id = ?`, id).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("card_reward_evaluations rows for the ancient event = %d, err = %v", n, err)
+		}
+	})
+
+	t.Run("知らない種類の評価は保存せずにエラーを返す", func(t *testing.T) {
+		if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: offers[0].ID, EventType: "rest_site", Status: "ok"}}, at); err == nil {
+			t.Fatal("no error")
+		}
+	})
+
 	// セッションを消すと、評価も消える
 	if _, err := st.DB().Exec(`DELETE FROM sessions WHERE id = 's1'`); err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM card_reward_evaluations`).Scan(&n); err != nil || n != 0 {
+	if err := st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM card_reward_evaluations) + (SELECT COUNT(*) FROM ancient_evaluations)`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("evaluations left = %d, err = %v", n, err)
 	}
 }
@@ -144,15 +209,15 @@ func TestListCardRewardEvaluations(t *testing.T) {
 	mustInsert(t, st, offerInput("s1", "not-evaluated", 4, `{"offered":[],"alternatives":[]}`))
 	mustInsert(t, st, offerInput("s1", "broken", 5, `{"offered":"not an array","alternatives":7}`))
 	mustInsert(t, st, offerInput("s2", "other-session", 2, `{"offered":[],"alternatives":[]}`))
-	_, s1, _ := st.CardRewardOffers(ctx, "s1")
-	_, s2, _ := st.CardRewardOffers(ctx, "s2")
+	_, s1, _ := st.EvaluationTargets(ctx, "s1")
+	_, s2, _ := st.EvaluationTargets(ctx, "s2")
 	model, value := "fool_ema_v24181", -0.3
-	err := st.InsertCardRewardEvaluations(ctx, []CardRewardEvaluation{
-		{EventID: s1[0].ID, Status: "ok", Model: &model, Value: &value,
+	err := st.InsertEvaluations(ctx, []Evaluation{
+		{EventID: s1[0].ID, EventType: EventCardRewardOffered, Status: "ok", Model: &model, Value: &value,
 			CardProbs: json.RawMessage(`[0.25,0.7]`), AlternativeProbs: json.RawMessage(`{"Skip":0.04,"REROLL":0.01}`)},
-		{EventID: s1[1].ID, Status: "unknown_card", Model: &model},
-		{EventID: s1[3].ID, Status: "invalid_payload"},
-		{EventID: s2[0].ID, Status: "ok"},
+		{EventID: s1[1].ID, EventType: EventCardRewardOffered, Status: "unknown_card", Model: &model},
+		{EventID: s1[3].ID, EventType: EventCardRewardOffered, Status: "invalid_payload"},
+		{EventID: s2[0].ID, EventType: EventCardRewardOffered, Status: "ok"},
 	}, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +251,59 @@ func TestListCardRewardEvaluations(t *testing.T) {
 	t.Run("評価が無いセッションは空の配列", func(t *testing.T) {
 		st := openTestStore(t, "s3")
 		got, err := st.ListCardRewardEvaluations(ctx, "s3")
+		if err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("got %v, err %v", got, err)
+		}
+	})
+}
+
+func TestListAncientEvaluations(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, "s1", "s2")
+	mustInsert(t, st, ancientInput("s1", "a", 1, `{"event_id":"NEOW","options":[
+		{"text_key":"NEOW.pages.INITIAL.options.LOST_COFFER","is_locked":false,"relic_id":"LOST_COFFER","description_vars":[]},
+		{"text_key":"NEOW.pages.INITIAL.options.GOLDEN_PEARL","is_locked":true,"relic_id":"GOLDEN_PEARL"}],
+		"deck":[{"card_id":"STRIKE_FOOL"}]}`))
+	mustInsert(t, st, ancientInput("s1", "broken", 18, `{"event_id":"PAEL","options":"not an array"}`))
+	mustInsert(t, st, ancientInput("s1", "not-evaluated", 35, `{"event_id":"TANX","options":[]}`))
+	mustInsert(t, st, ancientInput("s2", "other-session", 1, `{"event_id":"NEOW","options":[]}`))
+	_, s1, _ := st.EvaluationTargets(ctx, "s1")
+	_, s2, _ := st.EvaluationTargets(ctx, "s2")
+	model, value := "fool_ema_v24181", 1.5
+	err := st.InsertEvaluations(ctx, []Evaluation{
+		{EventID: s1[0].ID, EventType: EventAncientOptionsOffered, Status: "ok", Model: &model, Value: &value,
+			OptionProbs: json.RawMessage(`[1,null]`)},
+		{EventID: s1[1].ID, EventType: EventAncientOptionsOffered, Status: "invalid_payload"},
+		{EventID: s2[0].ID, EventType: EventAncientOptionsOffered, Status: "ok"},
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.ListAncientEvaluations(ctx, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(got)
+	var decoded []map[string]any
+	_ = json.Unmarshal(raw, &decoded)
+	want := []map[string]any{
+		{"event_id": float64(s1[0].ID), "player_id": "76561190000000001", "floor": float64(1), "ancient_id": "NEOW",
+			"options": []any{
+				map[string]any{"relic_id": "LOST_COFFER", "is_locked": false},
+				map[string]any{"relic_id": "GOLDEN_PEARL", "is_locked": true}},
+			"status": "ok", "option_probs": []any{1.0, nil}},
+		// mod のバージョン違いで payload の形が読めない event は、選択肢を空にして status だけを返す
+		{"event_id": float64(s1[1].ID), "player_id": "76561190000000001", "floor": float64(18), "ancient_id": "PAEL",
+			"options": []any{}, "status": "invalid_payload"},
+	}
+	if !reflect.DeepEqual(decoded, want) {
+		t.Fatalf("got  %s\nwant %v", raw, want)
+	}
+
+	t.Run("評価が無いセッションは空の配列", func(t *testing.T) {
+		st := openTestStore(t, "s3")
+		got, err := st.ListAncientEvaluations(ctx, "s3")
 		if err != nil || got == nil || len(got) != 0 {
 			t.Fatalf("got %v, err %v", got, err)
 		}

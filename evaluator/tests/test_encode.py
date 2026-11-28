@@ -1,7 +1,9 @@
 """mod の payload から作った観測が、AlphaDefect のエンジンが同じ局面で作った観測と一致するかを比べる。
 
 fixtures/<キャラクター>.frames.jsonl.gz の各行は、エンジンで集めたカード報酬の局面 1 つ。
-frame はエンジンが書き出した観測、mod は同じ局面で mod と同じコード (CardRewardPayload.cs) が作った payload。
+fixtures/<キャラクター>.ancient.frames.jsonl.gz の各行は、エンシェントの選択肢の局面 1 つ。戦闘の外で使えるポーションを持った局面を含む。
+frame はエンジンが書き出した観測、mod は同じ局面で mod と同じコード (CardRewardPayload.cs、AncientPayload.cs) が作った payload。
+どちらも tools/collect_reward_states.py で集め、tools/build_fixtures.py で作る。
 """
 import base64
 import gzip
@@ -27,7 +29,14 @@ class EncodeTest(unittest.TestCase):
     def setUpClass(cls):
         cls.data = Evaluator(ROOT / "data", ROOT / "models")._version("v0.114.0")
 
-    def test_matches_engine_observation(self):
+    def assert_same_observation(self, ref, got):
+        np.testing.assert_array_equal(ref.header[HEADER_USED], got.header[HEADER_USED])
+        np.testing.assert_array_equal(ref.tok_ints, got.tok_ints)
+        np.testing.assert_allclose(ref.tok_feats, got.tok_feats, atol=1e-5)
+        np.testing.assert_array_equal(ref.cand_ints, got.cand_ints)
+        np.testing.assert_array_equal(ref.cand_feats, got.cand_feats)
+
+    def test_card_reward_matches_engine_observation(self):
         for ch in CHARACTERS:
             rows = [json.loads(line) for line in gzip.open(HERE / "fixtures" / f"{ch}.frames.jsonl.gz", "rt")]
             opened, floor = [], None
@@ -38,12 +47,17 @@ class EncodeTest(unittest.TestCase):
                 with self.subTest(character=ch, row=k):
                     ref = parse(base64.b64decode(row["frame"]))
                     got = self.data.encoder.encode(from_mod.facts(row["mod"], row["floor"], self.data.no_downside, opened))
-                    np.testing.assert_array_equal(ref.header[HEADER_USED], got.header[HEADER_USED])
-                    np.testing.assert_array_equal(ref.tok_ints, got.tok_ints)
-                    np.testing.assert_allclose(ref.tok_feats, got.tok_feats, atol=1e-5)
-                    np.testing.assert_array_equal(ref.cand_ints, got.cand_ints)
-                    np.testing.assert_array_equal(ref.cand_feats, got.cand_feats)
+                    self.assert_same_observation(ref, got)
                 opened.append(from_mod.offered_ids(row["mod"]))
+
+    def test_ancient_options_match_engine_observation(self):
+        for ch in CHARACTERS:
+            rows = [json.loads(line) for line in gzip.open(HERE / "fixtures" / f"{ch}.ancient.frames.jsonl.gz", "rt")]
+            for k, row in enumerate(rows):
+                with self.subTest(character=ch, row=k):
+                    ref = parse(base64.b64decode(row["frame"]))
+                    got = self.data.encoder.encode(from_mod.ancient_facts(row["mod"], row["floor"]))
+                    self.assert_same_observation(ref, got)
 
 
 if __name__ == "__main__":
