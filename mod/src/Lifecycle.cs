@@ -86,8 +86,9 @@ internal static class Lifecycle
             _combatOpen = false;
             _finalHp.Clear();
         }
-        EventBuffer.UpdateFloor(runState.TotalFloor);
+        // 新しいランのセッションに切り替えると EventBuffer.Reset が階を 0 に戻すので、階は切り替えのあとで覚える
         Session.Ensure(runState);
+        EventBuffer.UpdateFloor(runState.TotalFloor);
     }
 
     // === ラン開始・部屋 =========================================================
