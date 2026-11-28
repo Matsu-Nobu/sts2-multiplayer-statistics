@@ -7,7 +7,7 @@
   import Chip from './ui/Chip.svelte';
   import EmptyState from './ui/EmptyState.svelte';
   import InfoTip from './ui/InfoTip.svelte';
-  import { floorCardEvaluations, floorEventEvaluations, eventOptionLabel, formatProb, alternativeLabel, statusText, EVALUATION_HELP } from '../lib/cardEvaluations';
+  import { floorCardEvaluations, floorEventEvaluations, floorShopEvaluations, eventOptionLabel, formatProb, alternativeLabel, statusText, EVALUATION_HELP } from '../lib/cardEvaluations';
 
   interface Props { f: FloorSummary }
   let { f }: Props = $props();
@@ -20,7 +20,8 @@
   let hasChoice  = $derived(f.rest_options.length + f.event_choices.length + f.card_choices.length > 0);
   let evals      = $derived(floorCardEvaluations(s.doc.card_reward_evaluations, s.player, f.floor));
   let eventEvals = $derived(floorEventEvaluations(s.doc.event_evaluations, s.player, f.floor));
-  let hasEval    = $derived(evals.length > 0 || eventEvals.length > 0);
+  let shopEvals  = $derived(floorShopEvaluations(s.doc.shop_evaluations, s.player, f.floor));
+  let hasEval    = $derived(evals.length > 0 || eventEvals.length > 0 || shopEvals.length > 0);
   const cardLabel = (id: string, upgraded: boolean) => s.catalog?.card(id, upgraded)?.name ?? (s.cardNames[id] ?? id) + (upgraded ? '+' : '');
 </script>
 
@@ -160,6 +161,35 @@
                     sub={x.p == null ? '' : formatProb(x.p)} subClass="{x.p != null && x.p === top ? 'text-slate-100 font-semibold' : 'text-slate-400'} text-xs tabular" />
             {/each}
             {#if a.status !== 'ok'}<span class="text-sm text-slate-400 self-center">{statusText(a.status)}</span>{/if}
+          </div>
+        </div>
+      {/each}
+      {#each shopEvals as sh, i (sh.event_id)}
+        <!-- 買える商品と店を出ることだけを出す。買えない商品と売り切れは出さない (spec run-overview.md「AI の評価」) -->
+        {@const shown = sh.entries.map((e, j) => ({ e, p: sh.entry_probs?.[j] ?? undefined }))
+          .filter(x => sh.status === 'ok' ? x.p != null : x.e.is_stocked && x.e.enough_gold)}
+        {@const top = sh.status === 'ok' ? Math.max(sh.leave_prob ?? -1, ...shown.map(x => x.p ?? -1)) : -1}
+        {@const cls = (p: number | undefined) => `${p != null && p === top ? 'text-slate-100 font-semibold' : 'text-slate-400'} text-xs tabular`}
+        <div class="py-1.5 space-y-1">
+          <div class="text-xs text-slate-400">{shopEvals.length > 1 ? `ショップ ${i + 1}` : 'ショップ'}</div>
+          <div class="flex flex-wrap gap-1.5">
+            {#each shown as x}
+              {#if x.e.kind === 'card' && x.e.card_id}
+                <CardChip label={cardLabel(x.e.card_id, x.e.upgrade_level > 0)} rarity={s.catalog?.card(x.e.card_id)?.rarity} upgraded={x.e.upgrade_level > 0} enchanted={x.e.enchanted}
+                          sub={x.p == null ? '' : formatProb(x.p)} subClass={cls(x.p)} tip={cardTip(s.catalog, x.e.card_id, x.e.upgrade_level > 0)} />
+              {:else if x.e.kind === 'relic' && x.e.relic_id}
+                <Chip label={s.catalog?.relic(x.e.relic_id)?.name ?? x.e.relic_id} tip={relicTip(s.catalog, x.e.relic_id)} sub={x.p == null ? '' : formatProb(x.p)} subClass={cls(x.p)} />
+              {:else if x.e.kind === 'potion' && x.e.potion_id}
+                <Chip label={s.catalog?.potion(x.e.potion_id)?.name ?? x.e.potion_id} tip={potionTip(s.catalog, x.e.potion_id)} sub={x.p == null ? '' : formatProb(x.p)} subClass={cls(x.p)} />
+              {:else}
+                <Chip label="カードの削除" sub={x.p == null ? '' : formatProb(x.p)} subClass={cls(x.p)} />
+              {/if}
+            {/each}
+            {#if sh.status === 'ok'}
+              <Chip label="店を出る" sub={sh.leave_prob == null ? '' : formatProb(sh.leave_prob)} subClass={cls(sh.leave_prob)} />
+            {:else}
+              <span class="text-sm text-slate-400 self-center">{statusText(sh.status)}</span>
+            {/if}
           </div>
         </div>
       {/each}

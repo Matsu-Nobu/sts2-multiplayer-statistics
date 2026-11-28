@@ -265,6 +265,8 @@ public sealed partial class Observation
             return new StsStats.CardRewardPayload(cr, pcr.Alternatives, RewardsFlow.ActiveSet);
         if (d.Kind == DecisionKind.Event && RunManager.Instance.EventSynchronizer.GetLocalEvent() is MegaCrit.Sts2.Core.Models.EventModel a)
             return new StsStats.EventOptionsPayload(a, a.CurrentOptions, null);
+        if (d.Kind == DecisionKind.Shop && RunSession.State.CurrentRoom is MegaCrit.Sts2.Core.Rooms.MerchantRoom)
+            return new StsStats.ShopPayload(RunManager.Instance.MerchantSynchronizer.GetLocalInventory());
         return null;
     }
 }

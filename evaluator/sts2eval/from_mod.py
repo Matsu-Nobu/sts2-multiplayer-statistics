@@ -162,3 +162,28 @@ def event_facts(p: dict, floor: int) -> dict:
         "options": options,
         "usable_potion_slots": [x["slot"] for x in p["potions"] if x["usable"]],
     }
+
+
+def shop_facts(p: dict, floor: int) -> dict:
+    """shop_offered の payload を直す。entries は品ぞろえ (ゲームの MerchantInventory.AllEntries の順)。
+    ゲームはカードの削除を禁じられていると、店に入った時点で削除を使用済みにする (NMerchantCardRemoval)。"""
+    entries = []
+    for e in p["entries"]:
+        kind = e["kind"]
+        x = {"kind": kind, "cost": e["cost"], "stocked": e["is_stocked"], "enough_gold": e["enough_gold"]}
+        if kind == "card":
+            x["card"] = card(e["card"]) if e.get("card") else None
+        elif kind == "relic":
+            x["relic"] = relic(e["relic"]) if e.get("relic") else None
+        elif kind == "potion":
+            x["potion"] = ("POTION." + e["potion_id"]) if e.get("potion_id") else None
+        elif kind == "card_removal" and not p["card_removal_allowed"]:
+            x["stocked"] = False
+        entries.append(x)
+    return {
+        **state(p, floor),
+        "shop": entries,
+        "has_open_potion_slots": p["has_open_potion_slots"],
+        "can_remove_potions": p["can_remove_potions"],
+        "usable_potion_slots": [x["slot"] for x in p["potions"] if x["usable"]],
+    }

@@ -5,6 +5,7 @@ AlphaDefect の観測の符号化（engine/Sts2Headless/Engine/Observation.cs �
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -18,13 +19,33 @@ HEADER_INTS = 34
 # Observation.cs の TokenKind と Zone、Decision.cs の ActionKind、RunSession の DecisionKind の値
 TK_GLOBAL, TK_CREATURE, TK_POWER, TK_CARD, TK_RELIC, TK_POTION, TK_OPTION, TK_ENCOUNTER_POOL = 1, 2, 3, 4, 5, 6, 9, 16
 Z_NONE, Z_ALLY, Z_DECK, Z_OFFER, Z_REWARD_GROUP1 = 0, 1, 7, 8, 13
-AK_USE_POTION, AK_PICK_CARD_REWARD, AK_CARD_REWARD_ALT, AK_EVENT_OPTION = 3, 7, 8, 12
-DK_CARD_REWARD, DK_EVENT = 3, 6
+AK_USE_POTION, AK_DISCARD_POTION, AK_PICK_CARD_REWARD, AK_CARD_REWARD_ALT, AK_LEAVE, AK_EVENT_OPTION, AK_BUY = 3, 4, 7, 8, 11, 12, 14
+DK_CARD_REWARD, DK_EVENT, DK_SHOP = 3, 6, 8
 RELIC_ACTIVE, RELIC_DISABLED = 1, 2
 ENCHANT_DISABLED = 1
 
 # Cards.cs の AddCard が、カードのキーワードを書く列
 KEYWORD_COLUMNS = {"Ethereal": 9, "Retain": 10, "Exhaust": 11, "Unplayable": 12, "Innate": 15, "Sly": 18, "Eternal": 19}
+
+MEMBERSHIP_CARD = "RELIC.MEMBERSHIP_CARD"
+SHOP_REMOVAL = "SHOP:CARD_REMOVAL"      # Vocab.ShopRemoval
+
+
+def is_shop_candidate(e: dict, open_potion_slots: bool) -> bool:
+    """買える商品か (RunSession.AddShopEntries)。在庫があり、ゴールドが足り、ポーションなら枠が空いているもの。"""
+    return e["stocked"] and e["enough_gold"] and not (e["kind"] == "potion" and not open_potion_slots)
+
+
+def shop_item_key(e: dict) -> str:
+    """商品の語彙のキー。カード・レリック・ポーションはそのもの、カードの削除は SHOP:CARD_REMOVAL。"""
+    if e["kind"] == "card":
+        return e["card"]["id"]
+    if e["kind"] == "relic":
+        return e["relic"]["id"]
+    if e["kind"] == "potion":
+        return e["potion"]
+    return SHOP_REMOVAL
+
 
 # マッドサイエンスの型 (from_mod.CARD_TYPES の番号) ごとに、エンチャントの効果を借りる基本カード
 TINKER_REFERENCE_CARDS = {1: "CARD.STRIKE_IRONCLAD", 2: "CARD.DEFEND_IRONCLAD"}
@@ -175,15 +196,18 @@ class Encoder:
         potion_tok = {}
         for p in f["potions"]:
             potion_tok[p["slot"]] = emit([TK_POTION, self.v.id(p["id"]), Z_ALLY, -1, 0], {0: p["slot"], 1: int(self.t["potions"][p["id"]])})
+        cf: dict[int, dict[int, float]] = {}      # 候補の位置 → 候補の特徴 (0 でない列だけ)
         if "options" in f:
             ci = self.event_choices(f, emit, add_card, add_relic, potion_tok, deck_tok)
+        elif "shop" in f:
+            ci = self.shop_choices(f, emit, add_card, add_relic, potion_tok, cf)
         else:
             ci = self.card_reward_choices(f, emit, add_card, add_relic)
         visited = self.visited(f)
         self.encounter_pool(f, visited, emit)
 
         h = np.zeros(HEADER_INTS, np.int32)
-        h[0] = fmt; h[1] = DK_EVENT if "options" in f else DK_CARD_REWARD; h[2] = len(ti); h[3] = len(ci)
+        h[0] = fmt; h[1] = DK_EVENT if "options" in f else DK_SHOP if "shop" in f else DK_CARD_REWARD; h[2] = len(ti); h[3] = len(ci)
         h[6] = f["act_index"]; h[7] = f["floor"]; h[8] = f["hp"]; h[9] = f["max_hp"]; h[10] = f["gold"]
         h[16] = self.v.id(f["bosses"][0]); h[17] = self.v.id(f["bosses"][1])
         act = self.t["acts"][f["act"]]
@@ -200,8 +224,12 @@ class Encoder:
         if not v27:
             tok_feats[:, 20:] = 0
         cand_ints = np.array(ci, np.int32).reshape(-1, CAND_INTS)
+        cand_feats = np.zeros((len(ci), CAND_FEATS), np.float32)
+        for k, feats in cf.items():
+            for col, x in feats.items():
+                cand_feats[k, col] = x
         return Obs(h, np.array(ti, np.int32).reshape(-1, TOK_INTS), tok_feats, np.zeros((n, TOK_PRIV), np.float32),
-                   cand_ints, np.zeros((len(ci), CAND_FEATS), np.float32), [], None)
+                   cand_ints, cand_feats, [], None)
 
     def card_reward_choices(self, f: dict, emit, add_card, add_relic) -> list[list[int]]:
         """カード報酬の判断の、見えている報酬の記録と候補。"""
@@ -262,6 +290,49 @@ class Encoder:
             ci.append([AK_EVENT_OPTION, tok, b, 0, 0])
         for slot in f["usable_potion_slots"]:
             ci.append([AK_USE_POTION, potion_tok[slot], -1, 0, 0])
+        return ci
+
+    def shop_choices(self, f: dict, emit, add_card, add_relic, potion_tok: dict, cf: dict) -> list[list[int]]:
+        """ショップの判断の記録と候補 (RunSession.ShopDecision、Observation.EncodeBody の d.Shown と d.Locked、AddChoices)。
+        品ぞろえの順に、買える商品が候補になる。そのあとに、店を出る候補、ポーションを使う候補、ポーションを捨てる候補が並ぶ。"""
+        shop, gold = f["shop"], f["gold"]
+        open_slots = f["has_open_potion_slots"]
+        # ポーションの枠が満杯のとき、棚のポーションは候補にならないが、値段付きで見えている (d.Shown)
+        if not open_slots:
+            for e in shop:
+                if e["kind"] == "potion" and e["stocked"] and e["potion"]:
+                    emit([TK_POTION, self.v.id(e["potion"]), Z_OFFER, -1, 0], {0: -1, 1: int(self.t["potions"][e["potion"]]), 2: e["cost"]})
+        # 買えない商品 (d.Locked)：全体の記録に付けた能力の記録。0 値段、1 足りないゴールド、2 種類、17 は 1
+        category = {"card": 1, "relic": 2, "potion": 3, "card_removal": 4}
+        for e in shop:
+            if e["stocked"] and not e["enough_gold"]:
+                emit([TK_POWER, self.v.id(shop_item_key(e)), Z_OFFER, 0, 0],
+                     {0: e["cost"], 1: max(0, e["cost"] - gold), 2: category.get(e["kind"], 4), 17: 1})
+        buys = [e for e in shop if is_shop_candidate(e, open_slots)]
+        # 会員カードを売っていて、まだ持っていないとき、ほかの商品の候補に会員カードを買ったあとの値段を付ける
+        has_member = any(r["id"] == MEMBERSHIP_CARD for r in f["relics"])
+        member_offer = not has_member and any(e["kind"] == "relic" and e["relic"] and e["relic"]["id"] == MEMBERSHIP_CARD for e in buys)
+        ci = []
+        for e in buys:
+            if e["kind"] == "card":
+                a = add_card(e["card"], Z_OFFER)
+            elif e["kind"] == "relic":
+                a = add_relic(e["relic"], Z_OFFER)
+            elif e["kind"] == "potion":
+                a = emit([TK_POTION, self.v.id(e["potion"]), Z_OFFER, -1, 0], {0: -1, 1: int(self.t["potions"][e["potion"]])})
+            else:
+                a = emit([TK_OPTION, self.v.id(SHOP_REMOVAL), Z_OFFER, -1, 0], {})
+            is_card = e["kind"] == "relic" and e["relic"]["id"] == MEMBERSHIP_CARD
+            price = math.floor(e["cost"] * 0.5) if member_offer and not is_card else e["cost"]
+            cf[len(ci)] = {0: e["cost"], 4: price, 5: int(is_card), 6: int(member_offer)}
+            ci.append([AK_BUY, a, -1, 0, 0])
+        ci.append([AK_LEAVE, -1, -1, 0, 0])
+        for slot in f["usable_potion_slots"]:
+            ci.append([AK_USE_POTION, potion_tok[slot], -1, 0, 0])
+        # 枠が満杯で、買えるポーションがあるときだけ、捨てて枠を空ける候補がある
+        if not open_slots and f["can_remove_potions"] and any(e["kind"] == "potion" and e["stocked"] and e["enough_gold"] for e in shop):
+            for p in f["potions"]:
+                ci.append([AK_DISCARD_POTION, potion_tok[p["slot"]], -1, 0, 0])
         return ci
 
     def enchant_effect(self, card: dict, fmt: int) -> dict | None:

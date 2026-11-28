@@ -29,6 +29,12 @@ func eventOptionsInput(session, uuid string, floor int, payload string) EventInp
 	return in
 }
 
+func shopInput(session, uuid string, floor int, payload string) EventInput {
+	in := offerInput(session, uuid, floor, payload)
+	in.EventType = "shop_offered"
+	return in
+}
+
 func mustInsert(t *testing.T, st *Store, in EventInput) {
 	t.Helper()
 	if _, err := st.InsertEvent(context.Background(), in); err != nil {
@@ -189,6 +195,23 @@ func TestInsertEvaluations(t *testing.T) {
 		}
 	})
 
+	t.Run("ショップの評価は shop_evaluations に保存する", func(t *testing.T) {
+		mustInsert(t, st, shopInput("s1", "shop", 5, `{}`))
+		_, targets, _ := st.EvaluationTargets(ctx, "s1")
+		id := targets[len(targets)-1].ID
+		leave := 0.25
+		if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: id, EventType: EventShopOffered, Status: "ok",
+			EntryProbs: json.RawMessage(`[0.75,null]`), LeaveProb: &leave}}, at); err != nil {
+			t.Fatal(err)
+		}
+		var probs string
+		var got float64
+		if err := st.DB().QueryRow(`SELECT entry_probs_json, leave_prob FROM shop_evaluations WHERE event_id = ?`, id).Scan(&probs, &got); err != nil ||
+			probs != `[0.75,null]` || got != 0.25 {
+			t.Fatalf("row = %s %v, err = %v", probs, got, err)
+		}
+	})
+
 	t.Run("知らない種類の評価は保存せずにエラーを返す", func(t *testing.T) {
 		if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: offers[0].ID, EventType: "rest_site", Status: "ok"}}, at); err == nil {
 			t.Fatal("no error")
@@ -200,7 +223,7 @@ func TestInsertEvaluations(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM card_reward_evaluations) + (SELECT COUNT(*) FROM event_evaluations)`).Scan(&n); err != nil || n != 0 {
+	if err := st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM card_reward_evaluations) + (SELECT COUNT(*) FROM event_evaluations) + (SELECT COUNT(*) FROM shop_evaluations)`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("evaluations left = %d, err = %v", n, err)
 	}
 }
@@ -325,4 +348,49 @@ func TestListEventEvaluations(t *testing.T) {
 			t.Fatalf("got %v, err %v", got, err)
 		}
 	})
+}
+
+func TestListShopEvaluations(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, "s1")
+	mustInsert(t, st, shopInput("s1", "a", 5, `{"entries":[
+		{"kind":"card","cost":75,"is_stocked":true,"enough_gold":true,"card":{"card_id":"TWIN_SHOT","upgrade_level":1,"enchantment":{"id":"SHARP"}}},
+		{"kind":"relic","cost":150,"is_stocked":true,"enough_gold":false,"relic":{"relic_id":"MEMBERSHIP_CARD"}},
+		{"kind":"potion","cost":50,"is_stocked":false,"enough_gold":true},
+		{"kind":"card_removal","cost":75,"is_stocked":true,"enough_gold":true}],"deck":[]}`))
+	mustInsert(t, st, shopInput("s1", "broken", 6, `{"entries":"not an array"}`))
+	_, s1, _ := st.EvaluationTargets(ctx, "s1")
+	leave := 0.1
+	err := st.InsertEvaluations(ctx, []Evaluation{
+		{EventID: s1[0].ID, EventType: EventShopOffered, Status: "ok", EntryProbs: json.RawMessage(`[0.6,null,null,0.3]`), LeaveProb: &leave},
+		{EventID: s1[1].ID, EventType: EventShopOffered, Status: "invalid_payload"},
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ListShopEvaluations(ctx, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(got)
+	var decoded []map[string]any
+	_ = json.Unmarshal(raw, &decoded)
+	entry := func(kind string, card, relic, potion any, up float64, ench bool, cost float64, stocked, enough bool) map[string]any {
+		return map[string]any{"kind": kind, "card_id": card, "upgrade_level": up, "enchanted": ench, "relic_id": relic, "potion_id": potion,
+			"cost": cost, "is_stocked": stocked, "enough_gold": enough}
+	}
+	want := []map[string]any{
+		{"event_id": float64(s1[0].ID), "player_id": "76561190000000001", "floor": float64(5), "status": "ok",
+			"entries": []any{
+				entry("card", "TWIN_SHOT", nil, nil, 1, true, 75, true, true),
+				entry("relic", nil, "MEMBERSHIP_CARD", nil, 0, false, 150, true, false),
+				entry("potion", nil, nil, nil, 0, false, 50, false, true),
+				entry("card_removal", nil, nil, nil, 0, false, 75, true, true)},
+			"entry_probs": []any{0.6, nil, nil, 0.3}, "leave_prob": 0.1},
+		// mod のバージョン違いで payload の形が読めない event は、品ぞろえを空にして status だけを返す
+		{"event_id": float64(s1[1].ID), "player_id": "76561190000000001", "floor": float64(6), "status": "invalid_payload", "entries": []any{}},
+	}
+	if !reflect.DeepEqual(decoded, want) {
+		t.Fatalf("got  %s\nwant %v", raw, want)
+	}
 }

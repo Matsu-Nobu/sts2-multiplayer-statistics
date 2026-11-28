@@ -50,6 +50,14 @@ func eventOptionsEvent(uuid string) map[string]any {
 	}
 }
 
+func shopEvent(uuid string) map[string]any {
+	return map[string]any{
+		"event_uuid": uuid, "event_type": "shop_offered", "occurred_at": "2026-11-26T00:00:00Z",
+		"player_id": "76561199000000000", "floor": 5,
+		"payload": map[string]any{"character_id": "FOOL", "entries": []any{map[string]any{"kind": "card_removal", "cost": 75, "is_stocked": true, "enough_gold": true}}},
+	}
+}
+
 func otherEvent(uuid string) map[string]any {
 	return map[string]any{"event_uuid": uuid, "event_type": "floor_snapshot", "occurred_at": "2026-11-26T00:00:00Z",
 		"floor": 2, "payload": map[string]any{"floor": 2, "players": []any{}}}
@@ -67,7 +75,8 @@ func postEventsAndWait(t *testing.T, srv *Server, id, token string, events ...ma
 func evaluationStatuses(t *testing.T, st *store.Store) map[int64]string {
 	t.Helper()
 	rows, err := st.DB().Query(`SELECT event_id, status FROM card_reward_evaluations
-		UNION ALL SELECT event_id, status FROM event_evaluations`)
+		UNION ALL SELECT event_id, status FROM event_evaluations
+		UNION ALL SELECT event_id, status FROM shop_evaluations`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,10 +160,26 @@ func TestPostEvents_Evaluates(t *testing.T) {
 		}
 	})
 
+	t.Run("shop_offered を保存しても、ほかの event と一緒に全件を評価して保存する", func(t *testing.T) {
+		srv, st := newTestServer(t)
+		ev := &fakeEvaluator{}
+		srv.Evaluator = ev
+		id, token := createSession(t, srv)
+		postEventsAndWait(t, srv, id, token, offeredEvent("a"))
+		postEventsAndWait(t, srv, id, token, shopEvent("b"))
+		if len(ev.calls) != 2 || len(ev.calls[1]) != 2 {
+			t.Fatalf("calls = %v", ev.calls)
+		}
+		var n int
+		if err := st.DB().QueryRow(`SELECT COUNT(*) FROM shop_evaluations WHERE event_id = ?`, ev.calls[1][1]).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("shop_evaluations rows = %d, err = %v", n, err)
+		}
+	})
+
 	t.Run("評価サーバーが設定されていなければ評価しない", func(t *testing.T) {
 		srv, st := newTestServer(t)
 		id, token := createSession(t, srv)
-		postEventsAndWait(t, srv, id, token, offeredEvent("a"), eventOptionsEvent("b"))
+		postEventsAndWait(t, srv, id, token, offeredEvent("a"), eventOptionsEvent("b"), shopEvent("c"))
 		if got := evaluationStatuses(t, st); len(got) != 0 {
 			t.Fatalf("evaluations = %v", got)
 		}
@@ -166,7 +191,7 @@ func TestGetSession_Evaluations(t *testing.T) {
 		srv, _ := newTestServer(t)
 		srv.Evaluator = &fakeEvaluator{}
 		id, token := createSession(t, srv)
-		postEventsAndWait(t, srv, id, token, offeredEvent("a"), eventOptionsEvent("b"))
+		postEventsAndWait(t, srv, id, token, offeredEvent("a"), eventOptionsEvent("b"), shopEvent("c"))
 		var doc sessionDoc
 		decodeJSON(t, do(t, srv, http.MethodGet, "/api/sessions/"+id, "", nil), &doc)
 		if len(doc.CardRewardEvaluations) != 1 || doc.CardRewardEvaluations[0].Status != "ok:"+testGameVersion ||
@@ -177,6 +202,9 @@ func TestGetSession_Evaluations(t *testing.T) {
 			*doc.EventEvaluations[0].Options[0].RelicID != "LOST_COFFER" || *doc.EventEvaluations[0].Floor != 1 {
 			t.Fatalf("event_evaluations = %+v", doc.EventEvaluations)
 		}
+		if len(doc.ShopEvaluations) != 1 || doc.ShopEvaluations[0].Entries[0].Kind != "card_removal" || *doc.ShopEvaluations[0].Floor != 5 {
+			t.Fatalf("shop_evaluations = %+v", doc.ShopEvaluations)
+		}
 	})
 
 	t.Run("評価が無いセッションは空の配列を返す", func(t *testing.T) {
@@ -185,7 +213,7 @@ func TestGetSession_Evaluations(t *testing.T) {
 		res := do(t, srv, http.MethodGet, "/api/sessions/"+id, "", nil)
 		var raw map[string]json.RawMessage
 		decodeJSON(t, res, &raw)
-		if string(raw["card_reward_evaluations"]) != "[]" || string(raw["event_evaluations"]) != "[]" {
+		if string(raw["card_reward_evaluations"]) != "[]" || string(raw["event_evaluations"]) != "[]" || string(raw["shop_evaluations"]) != "[]" {
 			t.Fatalf("card_reward_evaluations = %s, event_evaluations = %s", raw["card_reward_evaluations"], raw["event_evaluations"])
 		}
 	})

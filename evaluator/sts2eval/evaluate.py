@@ -1,4 +1,4 @@
-"""card_reward_offered と event_options_offered (古い mod の ancient_options_offered を含む) のイベントを AlphaDefect のネットワークで評価する。
+"""card_reward_offered・event_options_offered (古い mod の ancient_options_offered を含む)・shop_offered のイベントを AlphaDefect のネットワークで評価する。
 
 ゲームのバージョンごとの表は data/<バージョン>/ に、キャラクターごとのモデルは models/ に置く（README.md）。
 """
@@ -17,6 +17,7 @@ import onnxruntime as ort
 from sts2rl.features import Ragged, collate_ragged
 
 from . import from_mod
+from . import encode
 from .encode import Encoder, Vocab
 
 # 結果の status。ok 以外のときは probs と value を返さない
@@ -33,6 +34,7 @@ log = logging.getLogger("sts2eval")
 CARD_REWARD_OFFERED = "card_reward_offered"
 # イベントの選択肢。ancient_options_offered は、エンシェントだけを送っていた mod が使っていた名前で、payload の形は同じ
 EVENT_OPTIONS_OFFERED = {"event_options_offered", "ancient_options_offered"}
+SHOP_OFFERED = "shop_offered"
 
 
 @dataclass
@@ -84,6 +86,8 @@ class Evaluator:
                 try:
                     if kind in EVENT_OPTIONS_OFFERED:
                         results.append({"id": e["id"], **self._evaluate_event(data, e["floor"], p)})
+                    elif kind == SHOP_OFFERED:
+                        results.append({"id": e["id"], **self._evaluate_shop(data, e["floor"], p)})
                     elif kind == CARD_REWARD_OFFERED:
                         results.append({"id": e["id"], **self._evaluate_one(data, e["floor"], p, list(earlier))})
                         earlier.append(from_mod.offered_ids(p))
@@ -131,11 +135,41 @@ class Evaluator:
             option_probs[o["index"]] = x
         return {"status": OK, "model": model.name, "value": value, "option_probs": option_probs}
 
+    def _evaluate_shop(self, data: VersionData, floor: int, p: dict) -> dict:
+        entry = self.manifest.get(p["character_id"])
+        if entry is None:
+            return {"status": UNSUPPORTED_CHARACTER}
+        model = self._model(p["character_id"], entry)
+
+        def known(key: str) -> bool:
+            return 2 <= data.vocab.id(key) < model.vocab_n
+        stocked = [e for e in p["entries"] if e["is_stocked"]]
+        if any(e["kind"] == "card" and not known("CARD." + e["card"]["card_id"]) for e in stocked):
+            return {"status": UNKNOWN_CARD, "model": model.name}
+        if any(e["kind"] == "relic" and not known("RELIC." + e["relic"]["relic_id"]) for e in stocked):
+            return {"status": UNKNOWN_RELIC, "model": model.name}
+        f = from_mod.shop_facts(p, floor)
+        obs = data.encoder.encode(f)
+        probs, value = self._run(model, obs, p)
+        # 候補は、買える商品を品ぞろえの順に並べたあとに、店を出る候補、ポーションを使う・捨てる候補が並ぶ (encode.py)。
+        # 画面に出すのは商品と店を出ることだけなので、その確率の和が 1 になるように割り直す
+        buys = [i for i, e in enumerate(f["shop"]) if encode.is_shop_candidate(e, f["has_open_potion_slots"])]
+        shown = probs[:len(buys) + 1]
+        shown = shown / shown.sum()
+        entry_probs: list[float | None] = [None] * len(p["entries"])
+        for i, x in zip(buys, shown[:-1].tolist()):
+            entry_probs[i] = x
+        return {"status": OK, "model": model.name, "value": value, "entry_probs": entry_probs, "leave_prob": float(shown[-1])}
+
     @staticmethod
-    def _run(model: "Model", obs, p: dict) -> tuple[np.ndarray, float]:
-        """観測をネットワークに通し、候補ごとの選ぶ確率と、局面の勝ちやすさの値を返す。"""
+    def _run(model: "Model", obs, p: dict) -> tuple[np.ndarray, float | None]:
+        """観測をネットワークに通し、候補ごとの選ぶ確率と、局面の勝ちやすさの値を返す。
+        候補が 1 つなら、ネットワークを通さずに確率 1 を返し、値は None にする。ONNX に書き出すときに、
+        torch.export が大きさ 1 の次元を特別に扱うので、書き出したモデルは候補が 2 つ以上の観測しか計算できない。"""
         if int(obs.header[0]) != model.obs_format:
             raise RuntimeError(f"{p['character_id']}: 観測の形式 {int(obs.header[0])} がモデルの形式 {model.obs_format} と違う")
+        if len(obs.cand_ints) == 1:
+            return np.ones(1), None
         ragged = Ragged.from_obs([obs], np.array([1]))
         ragged.tok_priv[:] = 0
         batch = collate_ragged(ragged)

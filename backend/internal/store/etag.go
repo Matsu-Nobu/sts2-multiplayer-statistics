@@ -33,6 +33,8 @@ func (s *Store) ComputeSessionETag(ctx context.Context, sessionID string) (strin
 			(SELECT COUNT(*) FROM card_reward_evaluations v JOIN events e ON e.id = v.event_id
 			 WHERE e.session_id = ?1)
 			+ (SELECT COUNT(*) FROM event_evaluations v JOIN events e ON e.id = v.event_id
+			 WHERE e.session_id = ?1)
+			+ (SELECT COUNT(*) FROM shop_evaluations v JOIN events e ON e.id = v.event_id
 			 WHERE e.session_id = ?1)                                                 AS eval_cnt,
 			(SELECT outcome     FROM sessions WHERE id = ?1)                          AS outcome,
 			(SELECT finished_at FROM sessions WHERE id = ?1)                          AS finished_at,
