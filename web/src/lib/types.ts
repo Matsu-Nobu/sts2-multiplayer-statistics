@@ -288,6 +288,7 @@ export interface SessionDoc {
   events: EventRecord[];
   card_reward_evaluations: CardRewardEvaluation[];
   event_evaluations: EventEvaluation[];
+  shop_evaluations: ShopEvaluation[];
 }
 
 /** カード報酬の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
@@ -300,6 +301,23 @@ export interface CardRewardEvaluation {
   status: 'ok' | 'unknown_card' | 'unsupported_version' | 'unsupported_character' | 'invalid_payload';
   card_probs?: number[];
   alternative_probs?: Record<string, number>;
+}
+
+/** ショップの AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
+export interface ShopEvaluation {
+  event_id: number;
+  player_id: string | null;
+  floor: number | null;
+  entries: {
+    kind: 'card' | 'relic' | 'potion' | 'card_removal' | string;
+    card_id: string | null; upgrade_level: number; enchanted: boolean;
+    relic_id: string | null; potion_id: string | null;
+    cost: number; is_stocked: boolean; enough_gold: boolean;
+  }[];
+  status: 'ok' | 'unknown_card' | 'unknown_relic' | 'unsupported_version' | 'unsupported_character' | 'invalid_payload';
+  /** entries の順の確率。買えない商品は null */
+  entry_probs?: (number | null)[];
+  leave_prob?: number;
 }
 
 /** イベント (エンシェントを含む) の選択肢の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */

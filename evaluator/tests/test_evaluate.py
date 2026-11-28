@@ -33,6 +33,11 @@ def event(payload: dict, id_: int = 1, floor: int = 2) -> dict:
     return {"id": id_, "player_id": GAME_EVENT["player_id"], "floor": floor, "payload": payload}
 
 
+# エンジンで集めた、フールのショップの局面 (fixtures/FOOL.shops.frames.jsonl.gz)。
+# ディフェクトのモデルは学習のあとで増えたカードを知らず、ショップの多くが unknown_card になるので、フールを使う
+SHOP_ROWS = [json.loads(line)["mod"] for line in gzip.open(HERE / "fixtures" / "FOOL.shops.frames.jsonl.gz", "rt")]
+
+
 def options_event(payload: dict, id_: int = 1, event_type: str = "event_options_offered") -> dict:
     return {**event(payload, id_, floor=1), "event_type": event_type}
 
@@ -133,6 +138,37 @@ class EvaluateTest(unittest.TestCase):
         [r] = self.evaluator.evaluate(VERSION, [options_event(payload)])
         self.assertEqual(r["option_probs"][1], None)
         self.assertAlmostEqual(r["option_probs"][0], 1.0, places=6)
+
+    def test_shop(self):
+        # 枠が満杯で棚のポーションが買えず、買えない商品もある局面を選ぶ
+        payload = next(r for r in SHOP_ROWS if not r["has_open_potion_slots"] and any(e["is_stocked"] and not e["enough_gold"] for e in r["entries"]))
+        [r] = self.evaluator.evaluate(VERSION, [{**event(payload), "event_type": "shop_offered"}])
+        self.assertEqual(r["status"], OK)
+        self.assertEqual(len(r["entry_probs"]), len(payload["entries"]))
+        for e, x in zip(payload["entries"], r["entry_probs"]):
+            buyable = e["is_stocked"] and e["enough_gold"] and e["kind"] != "potion"
+            self.assertEqual(x is not None, buyable, e)
+        # ポーションを使う・捨てる候補の確率は除き、買える商品と店を出ることだけで和が 1 になる
+        self.assertAlmostEqual(sum(x for x in r["entry_probs"] if x is not None) + r["leave_prob"], 1.0, places=6)
+
+    def test_shop_with_only_leaving(self):
+        # 買えるものが無く、使えるポーションも無いとき、候補は店を出ることだけになる。
+        # 書き出したモデルは候補が 1 つの観測を計算できないので、モデルを通さずに確率 1 を返し、局面の値は返さない
+        payload = copy.deepcopy(SHOP_ROWS[0])
+        payload["gold"] = 0
+        for e in payload["entries"]:
+            e["enough_gold"] = False
+        for x in payload["potions"]:
+            x["usable"] = False
+        [r] = self.evaluator.evaluate(VERSION, [{**event(payload), "event_type": "shop_offered"}])
+        self.assertEqual((r["status"], r["leave_prob"], r["value"]), (OK, 1.0, None))
+        self.assertTrue(all(x is None for x in r["entry_probs"]))
+
+    def test_shop_card_added_after_training(self):
+        payload = copy.deepcopy(SHOP_ROWS[0])
+        next(e for e in payload["entries"] if e["kind"] == "card")["card"]["card_id"] = "NO_SUCH_CARD"
+        [r] = self.evaluator.evaluate(VERSION, [{**event(payload), "event_type": "shop_offered"}])
+        self.assertEqual(r["status"], UNKNOWN_CARD)
 
     def test_unknown_event_type(self):
         [r] = self.evaluator.evaluate(VERSION, [{**event(GAME_EVENT["payload"]), "event_type": "rest_site_offered"}])

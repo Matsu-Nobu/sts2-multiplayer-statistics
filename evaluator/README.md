@@ -1,6 +1,6 @@
 # 評価サーバー
 
-カード報酬の画面を開いた時点の状態 (`card_reward_offered`) と、イベントの選択肢を画面に出す時点の状態 (`event_options_offered`) を、AlphaDefect の AI で評価する HTTP サーバー。
+カード報酬の画面を開いた時点の状態 (`card_reward_offered`) ・イベントの選択肢を画面に出す時点の状態 (`event_options_offered`)・ショップで買い物を選ぶ時点の状態 (`shop_offered`) を、AlphaDefect の AI で評価する HTTP サーバー。
 評価の流れと API は [`docs/spec/card-evaluation.md`](../docs/spec/card-evaluation.md) にある。
 
 ## 構成
@@ -34,7 +34,7 @@ EVALUATOR_DATA=data EVALUATOR_MODELS=models .venv/bin/python -m sts2eval.server
 
 AlphaDefect の重み (`.pt`) を ONNX に変換する。変換には PyTorch と AlphaDefect の `python/` が要る。
 
-1. `tools/collect_reward_states.py` で、エンジンからカード報酬の局面をキャラクターごとに集める (`<キャラクター>.bin`)。変換は、集めた局面で大きさが変わる入力の次元だけを可変にする。
+1. `tools/collect_reward_states.py` で、エンジンからカード報酬・イベント (`--events`)・ショップ (`--shops`) の局面をキャラクターごとに集め、キャラクターごとに 1 つの `<キャラクター>.bin` につなげる。変換は、集めた局面で大きさが変わる入力の次元だけを可変にするので、評価するすべての種類の局面を含める。カード報酬だけだと、イベントでしか使わない入力 (`gain_tok` など) の大きさが 0 に固定される。
 2. `tools/export_onnx.py <game フォルダ> <重み.pt> <キャラクター>.bin models/<キャラクター>.onnx` で変換する。
 3. `tools/ref_torch.py` で PyTorch の結果を出し、`tools/compare_onnx.py` で ONNX の結果と比べる。一番に選ぶ候補がすべての局面で一致することを確認する。
 4. `models/manifest.json` に、重みの名前・学習した語彙の数 (重みの `vocab_n`、`ref_torch.py` が表示する) ・観測の形式を書く。
@@ -44,12 +44,12 @@ AlphaDefect の重み (`.pt`) を ONNX に変換する。変換には PyTorch �
 表は、AlphaDefect のエンジンに `tools/engine-patch/` の変更を当てて書き出す。
 
 1. AlphaDefect の `game-<バージョン>/engine/Sts2Headless/` に、`engine-patch/StatsProbe.cs` を `Engine/` として置き、`engine-patch/engine.diff` を当てる。
-2. `dotnet build -c Release -p:Sts2GameVersion=<バージョン> -p:StsStatsModSrc=<このリポジトリ>/mod/src` でビルドする。mod の `PlayerStatePayload.cs`・`CardRewardPayload.cs`・`EventOptionsPayload.cs` を一緒にビルドし、エンジンの中で mod と同じ payload を作る。
+2. `dotnet build -c Release -p:Sts2GameVersion=<バージョン> -p:StsStatsModSrc=<このリポジトリ>/mod/src` でビルドする。mod の `PlayerStatePayload.cs`・`CardRewardPayload.cs`・`EventOptionsPayload.cs`・`ShopPayload.cs` を一緒にビルドし、エンジンの中で mod と同じ payload を作る。
 3. `tools/dump_tables.py <game フォルダ> <出力フォルダ>` で `tables.json` と `tables.enchanted.json` を書き出す。
 4. `tools/build_enchant_table.py` で `enchant_effects.json` を作り、gzip で圧縮して `data/<バージョン>/` に置く。
 5. AlphaDefect の `engine/catalog/` から `vocab.txt`・`aliases.txt`・`no_downside_relics.txt` を写す。
-6. `tools/collect_reward_states.py` で局面と payload を集め、`tools/compare_encode.py <game フォルダ> <フォルダ> --mod` で、すべての局面の観測がエンジンと一致することを確認する。イベントの選択肢の局面は `--events` を付けて集める。戦闘の外で使えるポーションを持った局面は、さらに `--potions` を付けて集める。
-7. `tools/build_fixtures.py` で、集めた局面から `tests/fixtures/` の試験用のデータを作る (カード報酬は `frames`、イベントは `events.frames`)。
+6. `tools/collect_reward_states.py` で局面と payload を集め、`tools/compare_encode.py <game フォルダ> <フォルダ> --mod` で、すべての局面の観測がエンジンと一致することを確認する。イベントの選択肢の局面は `--events`、ショップの局面は `--shops` を付けて集める。戦闘の外で使えるポーションを持った局面は、さらに `--potions` を付けて集める。
+7. `tools/build_fixtures.py` で、集めた局面から `tests/fixtures/` の試験用のデータを作る (カード報酬は `frames`、イベントは `events.frames`、ショップは `shops.frames`)。
 
 エンジンのいくつかのカードは際限なく強化できるので、`StatsProbe.cs` は強化の回数を 20 で止める。止めないと書き出しが数 GB になる。
 

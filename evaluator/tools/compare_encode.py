@@ -49,8 +49,10 @@ for bin_path in sorted(probe.glob("*.bin")):
             if fk["floor"] != opened_floor:
                 opened, opened_floor = [], fk["floor"]
             mod = fk["mod"]
-            if "event_id" in mod:      # エンシェントの選択肢（collect_reward_states.py --ancient）
+            if "event_id" in mod:      # イベントの選択肢（collect_reward_states.py --events）
                 fk = from_mod.event_facts(mod, fk["floor"])
+            elif "entries" in mod:     # ショップ（collect_reward_states.py --shops）
+                fk = from_mod.shop_facts(mod, fk["floor"])
             else:
                 fk = from_mod.facts(mod, fk["floor"], no_downside, opened)
                 opened.append(from_mod.offered_ids(mod))
@@ -69,8 +71,11 @@ for bin_path in sorted(probe.glob("*.bin")):
                 bad.append(f"tok_feats kind {ref.tok_ints[r, 0]} col {c} {ref.tok_feats[r, c]:g}→{got.tok_feats[r, c]:g}")
         if ref.cand_ints.shape != got.cand_ints.shape or (ref.cand_ints != got.cand_ints).any():
             bad.append(f"cand_ints {ref.cand_ints.tolist()}→{got.cand_ints.tolist()}")
-        if (ref.cand_feats != got.cand_feats).any():
-            bad.append("cand_feats")
+        if ref.cand_feats.shape != got.cand_feats.shape:
+            bad.append(f"cand_feats rows {ref.cand_feats.shape[0]}→{got.cand_feats.shape[0]}")
+        elif (ref.cand_feats != got.cand_feats).any():
+            for r, c in zip(*np.nonzero(ref.cand_feats != got.cand_feats)):
+                bad.append(f"cand_feats col {c} {ref.cand_feats[r, c]:g}→{got.cand_feats[r, c]:g}")
         if not bad:
             n_exact += 1
         for b in bad:

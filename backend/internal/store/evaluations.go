@@ -12,6 +12,7 @@ import (
 const (
 	EventCardRewardOffered   = "card_reward_offered"
 	EventEventOptionsOffered = "event_options_offered"
+	EventShopOffered         = "shop_offered"
 	// エンシェントだけを送っていた mod が使っていた名前。payload の形は event_options_offered と同じ
 	EventAncientOptionsOffered = "ancient_options_offered"
 )
@@ -26,7 +27,9 @@ const pendingEvaluation = `(
 	(e.event_type = 'card_reward_offered'
 	 AND NOT EXISTS (SELECT 1 FROM card_reward_evaluations c WHERE c.event_id = e.id))
 	OR (e.event_type IN ('event_options_offered', 'ancient_options_offered')
-	 AND NOT EXISTS (SELECT 1 FROM event_evaluations a WHERE a.event_id = e.id)))`
+	 AND NOT EXISTS (SELECT 1 FROM event_evaluations a WHERE a.event_id = e.id))
+	OR (e.event_type = 'shop_offered'
+	 AND NOT EXISTS (SELECT 1 FROM shop_evaluations h WHERE h.event_id = e.id)))`
 
 // EvaluationTarget は、評価サーバーに送る event 1 件 (docs/spec/card-evaluation.md「評価サーバーの API」)。
 type EvaluationTarget struct {
@@ -38,7 +41,8 @@ type EvaluationTarget struct {
 }
 
 // Evaluation は、event 1 件の評価の結果 (docs/spec/card-evaluation.md「保存する表」)。
-// EventType が card_reward_offered なら CardProbs と AlternativeProbs を、イベントの選択肢なら OptionProbs を保存する。
+// EventType が card_reward_offered なら CardProbs と AlternativeProbs を、イベントの選択肢なら OptionProbs を、
+// shop_offered なら EntryProbs と LeaveProb を保存する。
 type Evaluation struct {
 	EventID          int64
 	EventType        string
@@ -48,9 +52,11 @@ type Evaluation struct {
 	CardProbs        json.RawMessage // status が ok でなければ nil
 	AlternativeProbs json.RawMessage // status が ok でなければ nil
 	OptionProbs      json.RawMessage // status が ok でなければ nil
+	EntryProbs       json.RawMessage // status が ok でなければ nil
+	LeaveProb        *float64        // status が ok でなければ nil
 }
 
-// EvaluationTargets は、セッションの評価する event (card_reward_offered とイベントの選択肢) を保存した順に返す。
+// EvaluationTargets は、セッションの評価する event (card_reward_offered・イベントの選択肢・shop_offered) を保存した順に返す。
 // 評価していない event が 1 件も無ければ、targets は nil を返す。評価サーバーには同じセッションの全件をまとめて送る必要があるので、
 // 評価していない event があるときは、評価済みのものも含めて全件を返す。
 func (s *Store) EvaluationTargets(ctx context.Context, sessionID string) (gameVersion *string, targets []EvaluationTarget, err error) {
@@ -64,7 +70,7 @@ func (s *Store) EvaluationTargets(ctx context.Context, sessionID string) (gameVe
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, event_type, player_id, floor, payload_json FROM events
-		WHERE session_id = ? AND event_type IN ('card_reward_offered', 'event_options_offered', 'ancient_options_offered')
+		WHERE session_id = ? AND event_type IN ('card_reward_offered', 'event_options_offered', 'ancient_options_offered', 'shop_offered')
 		ORDER BY id`, sessionID)
 	if err != nil {
 		return nil, nil, err
@@ -112,6 +118,11 @@ func (s *Store) InsertEvaluations(ctx context.Context, evals []Evaluation, now t
 				INSERT OR IGNORE INTO event_evaluations (event_id, status, model, value, option_probs_json, evaluated_at)
 				VALUES (?, ?, ?, ?, ?, ?)`,
 				e.EventID, e.Status, e.Model, e.Value, nullableJSON(e.OptionProbs), at)
+		case EventShopOffered:
+			_, err = tx.ExecContext(ctx, `
+				INSERT OR IGNORE INTO shop_evaluations (event_id, status, model, value, entry_probs_json, leave_prob, evaluated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				e.EventID, e.Status, e.Model, e.Value, nullableJSON(e.EntryProbs), e.LeaveProb, at)
 		default:
 			err = fmt.Errorf("evaluation of event %d has unknown event type %q", e.EventID, e.EventType)
 		}
@@ -273,7 +284,105 @@ func (s *Store) ListEventEvaluations(ctx context.Context, sessionID string) ([]E
 	return out, rows.Err()
 }
 
-// SessionsWithPendingEvaluations は、評価していない card_reward_offered かイベントの選択肢が残っているセッションを、作った順に返す。
+// ShopEntry は、評価の表示に使うショップの商品の最小限の値 (docs/spec/api.md「GET /api/sessions/{id}」)。
+// Kind は card・relic・potion・card_removal。種類に合わない ID は nil。
+type ShopEntry struct {
+	Kind         string  `json:"kind"`
+	CardID       *string `json:"card_id"`
+	UpgradeLevel int     `json:"upgrade_level"`
+	Enchanted    bool    `json:"enchanted"`
+	RelicID      *string `json:"relic_id"`
+	PotionID     *string `json:"potion_id"`
+	Cost         int     `json:"cost"`
+	IsStocked    bool    `json:"is_stocked"`
+	EnoughGold   bool    `json:"enough_gold"`
+}
+
+// ShopEvaluationView は、GET /api/sessions/{id} の shop_evaluations の 1 要素。
+type ShopEvaluationView struct {
+	EventID    int64           `json:"event_id"`
+	PlayerID   *string         `json:"player_id"`
+	Floor      *int            `json:"floor"`
+	Entries    []ShopEntry     `json:"entries"`
+	Status     string          `json:"status"`
+	EntryProbs json.RawMessage `json:"entry_probs,omitempty"`
+	LeaveProb  *float64        `json:"leave_prob,omitempty"`
+}
+
+// ListShopEvaluations は、セッションのショップの評価を event の id の順に返す。
+// 品ぞろえは shop_offered の payload から取る。payload の deck などは返さない (1 件が数 KB あるため)。
+func (s *Store) ListShopEvaluations(ctx context.Context, sessionID string) ([]ShopEvaluationView, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT e.id, e.player_id, e.floor, COALESCE(json_extract(e.payload_json, '$.entries'), '[]'),
+		       v.status, v.entry_probs_json, v.leave_prob
+		FROM shop_evaluations v JOIN events e ON e.id = v.event_id
+		WHERE e.session_id = ?
+		ORDER BY e.id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ShopEvaluationView{}
+	for rows.Next() {
+		var v ShopEvaluationView
+		var player sql.NullString
+		var floor sql.NullInt64
+		var entries string
+		var probs sql.NullString
+		var leave sql.NullFloat64
+		if err := rows.Scan(&v.EventID, &player, &floor, &entries, &v.Status, &probs, &leave); err != nil {
+			return nil, err
+		}
+		if player.Valid {
+			v.PlayerID = &player.String
+		}
+		if floor.Valid {
+			f := int(floor.Int64)
+			v.Floor = &f
+		}
+		var raw []struct {
+			Kind       string `json:"kind"`
+			Cost       int    `json:"cost"`
+			IsStocked  bool   `json:"is_stocked"`
+			EnoughGold bool   `json:"enough_gold"`
+			Card       *struct {
+				CardID       string          `json:"card_id"`
+				UpgradeLevel int             `json:"upgrade_level"`
+				Enchantment  json.RawMessage `json:"enchantment"`
+			} `json:"card"`
+			Relic *struct {
+				RelicID string `json:"relic_id"`
+			} `json:"relic"`
+			PotionID *string `json:"potion_id"`
+		}
+		// payload は mod が送った値で、mod のバージョンによって形が違うことがある。読めないときは空にして、評価の status だけを返す
+		if json.Unmarshal([]byte(entries), &raw) != nil {
+			raw = nil
+		}
+		v.Entries = make([]ShopEntry, len(raw))
+		for i, r := range raw {
+			e := ShopEntry{Kind: r.Kind, Cost: r.Cost, IsStocked: r.IsStocked, EnoughGold: r.EnoughGold, PotionID: r.PotionID}
+			if r.Card != nil {
+				e.CardID, e.UpgradeLevel = &r.Card.CardID, r.Card.UpgradeLevel
+				e.Enchanted = len(r.Card.Enchantment) > 0 && string(r.Card.Enchantment) != "null"
+			}
+			if r.Relic != nil {
+				e.RelicID = &r.Relic.RelicID
+			}
+			v.Entries[i] = e
+		}
+		if probs.Valid {
+			v.EntryProbs = json.RawMessage(probs.String)
+		}
+		if leave.Valid {
+			v.LeaveProb = &leave.Float64
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// SessionsWithPendingEvaluations は、評価していない card_reward_offered・イベントの選択肢・shop_offered が残っているセッションを、作った順に返す。
 func (s *Store) SessionsWithPendingEvaluations(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT s.id FROM sessions s

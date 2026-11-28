@@ -243,6 +243,7 @@ Content-Type: application/json
 | `floor_snapshot` | 「floor_snapshot」 | 空 | floor のみ |
 | `card_reward_offered` | 「card_reward_offered」 | 報酬を選ぶプレイヤー | floor のみ |
 | `event_options_offered` | 「event_options_offered」 | イベントの選択肢を選ぶプレイヤー | floor のみ |
+| `shop_offered` | 「shop_offered」 | 買い物をするプレイヤー | floor のみ |
 | `item_purchased` | `item_kind`, `card_id?`, `card_name?`, `card_rarity?`, `is_upgraded?`, `relic_id?`, `relic_name?`, `potion_id?`, `potion_name?`, `gold_spent` | 購入者 | floor のみ |
 | `run_end` | `outcome` (`victory`/`death`/`abandoned`), `final_floor`, `final_hp` (`{ player_id: hp }`), `badges` (`{ player_id: [{ id, name, description, rarity }] }`) | 空 | floor のみ |
 | `combat_start` | `combat_index`, `encounter_id`, `encounter_name`, `room_type` (`Monster`/`Elite`/`Boss`) | 空 | floor + combat_index |
@@ -408,6 +409,41 @@ payload は、`card_reward_offered` の `character_id` から `rooms_this_act` �
 | `conveyor_grabs` | エンドレスコンベアで、これまでに料理を取った回数。ほかのイベントでは省く |
 | `bridge_pool_deck_indices` | 滑る橋で「耐える」を選んだら次に失う可能性のあるカードの、`deck` の中の位置。ほかのイベントでは省く |
 
+#### shop_offered
+
+ショップで買い物を選ぶ時点の、そのプレイヤーの状態と品ぞろえの写し。評価サーバーは、この記録から AI の評価の入力を作る (`card-evaluation.md`)。
+`card_reward_offered` と同じく、mod はゲームが持っている値を読んで送るだけで、値の無い項目は省く。
+
+ショップに入ったときに全員分を 1 件ずつ送り、買い物が終わるたびに、買ったプレイヤーの分をもう 1 件送る。偽の商人のイベントでは送らない。
+`player_id` は買い物をするプレイヤー、`floor` は今の階。マルチプレイでは、ホストの PC が全員分を送る。
+
+`GET /api/sessions/{id}` は、この event を返さない。web は使わず、1 件が数 KB あるためである。
+
+payload は、`card_reward_offered` の `character_id` から `rooms_this_act` までと同じ項目に、次の項目を足したもの。
+
+```json
+{
+  "character_id": "FOOL", "...": "card_reward_offered と同じ",
+  "entries": [
+    { "kind": "card", "cost": 75, "is_stocked": true, "enough_gold": true, "card": { "card_id": "TWIN_SHOT", "...": "reward_card" } },
+    { "kind": "relic", "cost": 150, "is_stocked": true, "enough_gold": false, "relic": { "relic_id": "MEMBERSHIP_CARD", "...": "reward_relic" } },
+    { "kind": "potion", "cost": 50, "is_stocked": true, "enough_gold": true, "potion_id": "FIRE_POTION" },
+    { "kind": "card_removal", "cost": 75, "is_stocked": true, "enough_gold": true }
+  ],
+  "card_removal_allowed": true,
+  "has_open_potion_slots": true,
+  "can_remove_potions": true
+}
+```
+
+| フィールド | 中身 |
+|---|---|
+| `entries` | 品ぞろえ (ゲームの `MerchantInventory.AllEntries` の順。カード・レリック・ポーション・カードの削除)。`kind` は `card` / `relic` / `potion` / `card_removal` |
+| `entries[].cost` / `is_stocked` / `enough_gold` | 値段 (割引の後)、売り切れていないか、今のゴールドで買えるか |
+| `card_removal_allowed` | カードの削除を許すか。レリックなどで禁じられていれば、ゲームは店に入った時点で削除を使用済みにする |
+| `has_open_potion_slots` | ポーションの枠に空きがあるか。空きが無ければ、ポーションは買えない |
+| `can_remove_potions` | ポーションを捨てられるか |
+
 #### 戦闘内（turn-scoped）
 
 すべて `combat_index` / `turn_number` / `sequence` を持つ。戦闘中 (`CombatManager.IsInProgress`) だけ送る。
@@ -555,6 +591,12 @@ ETag は `(session_id, events の最新 received_at, events 件数, events の i
       "alternatives": ["Skip"],
       "status": "ok", "card_probs": [0.9996], "alternative_probs": { "Skip": 0.0 } }
   ],
+  "shop_evaluations": [
+    { "event_id": 130, "player_id": "76561199204788207", "floor": 5,
+      "entries": [{ "kind": "card", "card_id": "TWIN_SHOT", "upgrade_level": 0, "enchanted": false, "relic_id": null, "potion_id": null,
+                    "cost": 75, "is_stocked": true, "enough_gold": true }],
+      "status": "ok", "entry_probs": [0.8], "leave_prob": 0.2 }
+  ],
   "event_evaluations": [
     { "event_id": 120, "player_id": "76561199204788207", "floor": 1, "game_event_id": "NEOW", "is_ancient": true,
       "options": [{ "text_key": "NEOW.pages.INITIAL.options.LOST_COFFER", "title": "失われし金庫", "relic_id": "LOST_COFFER", "is_locked": false },
@@ -569,6 +611,10 @@ ETag は `(session_id, events の最新 received_at, events 件数, events の i
 `card_reward_evaluations` は、カード報酬の AI の評価 ([`card-evaluation.md`](./card-evaluation.md))。評価を保存した `card_reward_offered` 1 件につき 1 要素を、event の id の順に返す。
 `offered` と `alternatives` は `card_reward_offered` の payload から取る。`offered` の各カードは、ID・強化の回数・エンチャントが付いているかだけを持つ。
 `status` が `ok` でなければ、`card_probs` と `alternative_probs` は無い。評価が無いセッションでは空の配列。
+
+`shop_evaluations` は、ショップの AI の評価。評価を保存した `shop_offered` 1 件につき 1 要素を、event の id の順に返す。
+`entries` は payload の `entries` から取り、各商品は種類・ID・強化の回数・エンチャントが付いているか・値段・売り切れていないか・買えるかだけを持つ。
+`entry_probs` は `entries` の順の確率で、買えない商品は `null`。`leave_prob` は店を出る確率。`status` が `ok` でなければ、この 2 つは無い。評価が無いセッションでは空の配列。
 
 `event_evaluations` は、イベントの選択肢の AI の評価。評価を保存した `event_options_offered` (と `ancient_options_offered`) 1 件につき 1 要素を、event の id の順に返す。
 `game_event_id`・`is_ancient`・`options` は payload の `event_id`・`is_ancient`・`options` から取る。`ancient_options_offered` の `is_ancient` は `true`。

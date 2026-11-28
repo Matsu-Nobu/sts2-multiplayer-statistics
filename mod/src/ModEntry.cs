@@ -5,6 +5,7 @@ using System.Reflection;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Merchant;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.ValueProps;
@@ -65,6 +66,8 @@ public static class ModEntry
         P(typeof(CardReward), "OnSelect", typeof(CardRewardRecorder), "CardRewardOnSelectPrefix", null);
         P(typeof(CardRewardAlternative), "Generate", typeof(CardRewardRecorder), null, "GeneratePostfix");
         P(typeof(EventModel), "SetEventState", typeof(EventOptionsRecorder), "SetEventStatePrefix", null);
+        P(typeof(MerchantSynchronizer), "OnMerchantEntered", typeof(ShopRecorder), null, "OnMerchantEnteredPostfix");
+        P(typeof(MerchantEntry), "InvokePurchaseCompleted", typeof(ShopRecorder), null, "PurchaseCompletedPostfix");
         P(typeof(MerchantCardEntry),        "OnTryPurchaseInternal", typeof(FloorRecorder), null, "MerchantCardPurchasePostfix");
         P(typeof(MerchantPotionEntry),      "OnTryPurchaseInternal", typeof(FloorRecorder), null, "MerchantPotionPurchasePostfix");
         P(typeof(MerchantRelicEntry),       "OnTryPurchaseInternal", typeof(FloorRecorder), null, "MerchantRelicPurchasePostfix");
