@@ -37,6 +37,12 @@ EVENT_OPTIONS_OFFERED = {"event_options_offered", "ancient_options_offered"}
 SHOP_OFFERED = "shop_offered"
 
 
+def _character_of(e: dict) -> str:
+    """event の payload のキャラクター。payload の形が違って読めなければ空文字 (評価で invalid_payload になる)。"""
+    p = e.get("payload")
+    return str(p.get("character_id", "")) if isinstance(p, dict) else ""
+
+
 @dataclass
 class VersionData:
     encoder: Encoder
@@ -71,31 +77,35 @@ class Evaluator:
         同じプレイヤーの同じ階で先に開いたカード報酬を、後のカード報酬の評価の入力から外すため、ランのイベントをまとめて受け取る。"""
         with self.lock:
             data = self._version(game_version)
-            results = []
+            results: list[dict | None] = [None] * len(events)
             opened: dict[tuple[str, int], list[list[str]]] = {}
-            for e in events:
+            # モデルはキャラクターごとに違い、読み込むのに時間がかかる。マルチプレイでは event が全員分交互に並ぶので、
+            # キャラクターごとにまとめて評価する。並べ替えは安定なので、同じプレイヤーの event は届いた順のまま評価する
+            order = sorted(range(len(events)), key=lambda i: _character_of(events[i]))
+            for i in order:
+                e = events[i]
                 p = e["payload"]
                 key = (e["player_id"], e["floor"])
                 earlier = opened.setdefault(key, [])
                 if data is None:
-                    results.append({"id": e["id"], "status": UNSUPPORTED_VERSION})
+                    results[i] = {"id": e["id"], "status": UNSUPPORTED_VERSION}
                     continue
                 # mod のバージョンによって payload の形が違うことがある。形の合わない event は、その event だけを結果に記録し、
                 # 同じランのほかの event の評価は続ける
                 kind = e.get("event_type", CARD_REWARD_OFFERED)
                 try:
                     if kind in EVENT_OPTIONS_OFFERED:
-                        results.append({"id": e["id"], **self._evaluate_event(data, e["floor"], p)})
+                        results[i] = {"id": e["id"], **self._evaluate_event(data, e["floor"], p)}
                     elif kind == SHOP_OFFERED:
-                        results.append({"id": e["id"], **self._evaluate_shop(data, e["floor"], p)})
+                        results[i] = {"id": e["id"], **self._evaluate_shop(data, e["floor"], p)}
                     elif kind == CARD_REWARD_OFFERED:
-                        results.append({"id": e["id"], **self._evaluate_one(data, e["floor"], p, list(earlier))})
+                        results[i] = {"id": e["id"], **self._evaluate_one(data, e["floor"], p, list(earlier))}
                         earlier.append(from_mod.offered_ids(p))
                     else:
                         raise ValueError(f"評価できない event_type {kind}")
                 except (KeyError, TypeError, ValueError, IndexError):
                     log.exception("invalid %s payload: event %s", kind, e["id"])
-                    results.append({"id": e["id"], "status": INVALID_PAYLOAD})
+                    results[i] = {"id": e["id"], "status": INVALID_PAYLOAD}
             return results
 
     def _evaluate_one(self, data: VersionData, floor: int, p: dict, opened: list[list[str]]) -> dict:
