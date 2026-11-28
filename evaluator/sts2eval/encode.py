@@ -26,6 +26,9 @@ ENCHANT_DISABLED = 1
 # Cards.cs の AddCard が、カードのキーワードを書く列
 KEYWORD_COLUMNS = {"Ethereal": 9, "Retain": 10, "Exhaust": 11, "Unplayable": 12, "Innate": 15, "Sly": 18, "Eternal": 19}
 
+# マッドサイエンスの型 (from_mod.CARD_TYPES の番号) ごとに、エンチャントの効果を借りる基本カード
+TINKER_REFERENCE_CARDS = {1: "CARD.STRIKE_IRONCLAD", 2: "CARD.DEFEND_IRONCLAD"}
+
 # Format.cs の FormatFor（キャラクターごとの観測の形式）
 FORMAT_FOR = {"CHARACTER.DEFECT": 19, "CHARACTER.REGENT": 20, "CHARACTER.SILENT": 23, "CHARACTER.FOOL": 27,
               "CHARACTER.IRONCLAD": 28, "CHARACTER.NECROBINDER": 28}
@@ -140,6 +143,9 @@ class Encoder:
                     emit([e_ints[0], e_ints[1], zone, first, e_ints[4]], row)
             elif enc and enc["status"] == ENCHANT_DISABLED:
                 emit([TK_POWER, self.v.id(enc["id"]), zone, first, 0], {0: enc["amount"], 3: 1})
+            # 滑る橋で次に失う可能性のあるデッキのカード (Cards.cs の CARDMOD:BRIDGE_POOL)
+            if zone == Z_DECK and card.get("bridge_pool"):
+                emit([TK_POWER, self.v.id("CARDMOD:BRIDGE_POOL"), zone, first, 0], {18: 1})
             for ints, feats in records[1:]:
                 emit([ints[0], ints[1], zone, first, ints[4]], feats)
             return first
@@ -152,8 +158,7 @@ class Encoder:
               16: max(0, odds[0]), 17: max(0, odds[1]), 18: max(0, odds[2]), 19: f["potion_reward_odds"]})
         # 戦闘の外：プレイヤーの生物の記録と牌組（AddOutOfCombat）
         emit([TK_CREATURE, self.v.id(f["character"]), Z_ALLY, -1, 0], {0: f["hp"], 1: f["max_hp"], 3: 1, 5: 1})
-        for c in f["deck"]:
-            add_card(c, Z_DECK)
+        deck_tok = [add_card(c, Z_DECK) for c in f["deck"]]
         def add_relic(r: dict, zone: int, wax_order: int = 0) -> int:
             feats = {0: r["amount"], 1: int(r["show_counter"]), 2: int(r["used_up"]), 3: int(r["wax"]),
                      4: int(r["melted"] or r["status"] == RELIC_DISABLED), 5: int(r["status"] == RELIC_ACTIVE), 7: wax_order,
@@ -171,7 +176,7 @@ class Encoder:
         for p in f["potions"]:
             potion_tok[p["slot"]] = emit([TK_POTION, self.v.id(p["id"]), Z_ALLY, -1, 0], {0: p["slot"], 1: int(self.t["potions"][p["id"]])})
         if "options" in f:
-            ci = self.event_choices(f, emit, add_card, add_relic, potion_tok)
+            ci = self.event_choices(f, emit, add_card, add_relic, potion_tok, deck_tok)
         else:
             ci = self.card_reward_choices(f, emit, add_card, add_relic)
         visited = self.visited(f)
@@ -223,26 +228,37 @@ class Encoder:
             ci.append([AK_CARD_REWARD_ALT, -1, -1, self.v.id(key), 0])
         return ci
 
-    def event_choices(self, f: dict, emit, add_card, add_relic, potion_tok: dict) -> list[list[int]]:
+    def event_choices(self, f: dict, emit, add_card, add_relic, potion_tok: dict, deck_tok: list[int]) -> list[list[int]]:
         """イベントの判断の候補（RunSession.EventDecision と Observation.AddEventOption）。
         選択肢ごとに、選択肢の記録と、マウスを載せると出るカード・レリック・ポーションの記録を足す。
         そのあとに、戦闘の外で使えるポーションを使う候補が並ぶ。"""
         ci = []
+        hover_tok: dict[int, int] = {}      # payload の options の位置 → その選択肢の説明の記録
         for o in f["options"]:
             feats = {0: 0, 1: int(o["proceed"])}
             # 2–7：選択肢の説明文の数値、8–11 と 16–19：イベント全体の数値（どちらも定義の順に前から）
             for k, x in enumerate(o["values"][:6]):
                 feats[2 + k] = x
+            # 12–15：イベントごとの値 (ポーションの未来の種類と稀少度、コンベアで取った回数、交換で受け取るレリック)
+            for col, x in o["special"].items():
+                feats[col] = self.v.id(x) if isinstance(x, str) else x
             for j, x in enumerate(f["event_values"][:8]):
                 feats[8 + j if j < 4 else 12 + j] = x
             tok = emit([TK_OPTION, self.v.id(o["key"]), Z_OFFER, -1, self.v.id(o["relic"])], feats)
             b, hover = -1, o["hover"]
-            if hover and "card" in hover:
+            # 前の選択肢と同じものや、デッキのカードそのものは、新しい記録を作らずに既にある記録を指す (Observation.Ref)
+            if hover and hover.get("same_as_option") in hover_tok:
+                b = hover_tok[hover["same_as_option"]]
+            elif hover and "deck_index" in hover:
+                b = deck_tok[hover["deck_index"]]
+            elif hover and "card" in hover:
                 b = add_card(hover["card"], Z_OFFER)
             elif hover and "relic" in hover:
                 b = add_relic(hover["relic"], Z_OFFER)
             elif hover and "potion" in hover:
                 b = emit([TK_POTION, self.v.id(hover["potion"]), Z_OFFER, -1, 0], {0: -1, 1: int(self.t["potions"][hover["potion"]])})
+            if b >= 0:
+                hover_tok[o["index"]] = b
             ci.append([AK_EVENT_OPTION, tok, b, 0, 0])
         for slot in f["usable_potion_slots"]:
             ci.append([AK_USE_POTION, potion_tok[slot], -1, 0, 0])
@@ -251,11 +267,16 @@ class Encoder:
     def enchant_effect(self, card: dict, fmt: int) -> dict | None:
         """エンチャントの効果の表（build_enchant_table.py）の、このカードと強化の回数の分。表に無い組み合わせは None。"""
         by_card = self.t.get("enchant_effects", {}).get(card["enchantment"]["id"], {})
-        by_fmt = by_card.get(card["id"])
+        upgrade = card["upgrade"]
+        if card.get("tinker"):
+            # マッドサイエンスは型で効果が変わるので表に無い。同じ型の基本カード (強化していないもの) の効果を使う
+            by_fmt, upgrade = by_card.get(TINKER_REFERENCE_CARDS.get(card["tinker"]["type"], "")), 0
+        else:
+            by_fmt = by_card.get(card["id"])
         if not by_fmt:
             return None
         ups = by_fmt["28" if fmt == 28 else "19"]
-        return ups[min(card["upgrade"], len(ups) - 1)]
+        return ups[min(upgrade, len(ups) - 1)]
 
     def visited(self, f: dict) -> dict:
         """この幕で入った普通戦・精英戦の遭遇（入った順）。ゲームの階ごとの記録の部屋から取る。"""

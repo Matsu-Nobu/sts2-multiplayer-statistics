@@ -7,7 +7,7 @@
   import Chip from './ui/Chip.svelte';
   import EmptyState from './ui/EmptyState.svelte';
   import InfoTip from './ui/InfoTip.svelte';
-  import { floorCardEvaluations, floorAncientEvaluation, formatProb, alternativeLabel, statusText, EVALUATION_HELP } from '../lib/cardEvaluations';
+  import { floorCardEvaluations, floorEventEvaluations, eventOptionLabel, formatProb, alternativeLabel, statusText, EVALUATION_HELP } from '../lib/cardEvaluations';
 
   interface Props { f: FloorSummary }
   let { f }: Props = $props();
@@ -19,8 +19,8 @@
   let hasShop    = $derived(f.shop_purchases.length > 0);
   let hasChoice  = $derived(f.rest_options.length + f.event_choices.length + f.card_choices.length > 0);
   let evals      = $derived(floorCardEvaluations(s.doc.card_reward_evaluations, s.player, f.floor));
-  let ancient    = $derived(floorAncientEvaluation(s.doc.ancient_evaluations, s.player, f.floor));
-  let hasEval    = $derived(evals.length > 0 || ancient != null);
+  let eventEvals = $derived(floorEventEvaluations(s.doc.event_evaluations, s.player, f.floor));
+  let hasEval    = $derived(evals.length > 0 || eventEvals.length > 0);
   const cardLabel = (id: string, upgraded: boolean) => s.catalog?.card(id, upgraded)?.name ?? (s.cardNames[id] ?? id) + (upgraded ? '+' : '');
 </script>
 
@@ -145,23 +145,24 @@
           <div class="flex flex-wrap gap-1.5">{@render b()}</div>
         </div>
       {/each}
-      {#if ancient}
-        {@const a = ancient}
-        <!-- 選べない選択肢とレリックの無い選択肢は出さない (spec run-overview.md「AI の評価」) -->
-        {@const shown = a.options.map((o, j) => ({ relic: o.relic_id, p: a.option_probs?.[j] ?? undefined, locked: o.is_locked }))
-          .filter((o): o is { relic: string; p: number | undefined; locked: boolean } => o.relic != null && !o.locked)}
-        {@const top = a.status === 'ok' ? Math.max(...shown.map(o => o.p ?? -1)) : -1}
+      {#each eventEvals as a, i (a.event_id)}
+        <!-- 選べない選択肢と、AI の候補に入らない選択肢 (確率が null) は出さない (spec run-overview.md「AI の評価」) -->
+        {@const shown = a.options.map((o, j) => ({ o, p: a.option_probs?.[j] ?? undefined }))
+          .filter(x => !x.o.is_locked && (a.status !== 'ok' || x.p != null))}
+        {@const top = a.status === 'ok' ? Math.max(...shown.map(x => x.p ?? -1)) : -1}
+        {@const kind = a.is_ancient ? 'エンシェント' : 'イベント'}
+        {@const sameKind = eventEvals.filter(e => e.is_ancient === a.is_ancient)}
         <div class="py-1.5 space-y-1">
-          <div class="text-xs text-slate-400">エンシェント</div>
+          <div class="text-xs text-slate-400">{sameKind.length > 1 ? `${kind} ${sameKind.indexOf(a) + 1}` : kind}</div>
           <div class="flex flex-wrap gap-1.5">
-            {#each shown as o}
-              <Chip label={s.catalog?.relic(o.relic)?.name ?? o.relic} tip={relicTip(s.catalog, o.relic)}
-                    sub={o.p == null ? '' : formatProb(o.p)} subClass="{o.p != null && o.p === top ? 'text-slate-100 font-semibold' : 'text-slate-400'} text-xs tabular" />
+            {#each shown as x}
+              <Chip label={eventOptionLabel(x.o, id => s.catalog?.relic(id)?.name)} tip={x.o.relic_id ? relicTip(s.catalog, x.o.relic_id) : undefined}
+                    sub={x.p == null ? '' : formatProb(x.p)} subClass="{x.p != null && x.p === top ? 'text-slate-100 font-semibold' : 'text-slate-400'} text-xs tabular" />
             {/each}
             {#if a.status !== 'ok'}<span class="text-sm text-slate-400 self-center">{statusText(a.status)}</span>{/if}
           </div>
         </div>
-      {/if}
+      {/each}
     </section>
   {/if}
 

@@ -1,5 +1,5 @@
-// カード報酬とエンシェントの選択肢の AI の評価を、階の詳細に出す形にする (spec run-overview.md「AI の評価」)。
-import type { AncientEvaluation, CardRewardEvaluation } from './types';
+// カード報酬とイベントの選択肢の AI の評価を、階の詳細に出す形にする (spec run-overview.md「AI の評価」)。
+import type { CardRewardEvaluation, EventEvaluation } from './types';
 
 /** 表示しているプレイヤーのこの階の評価を、開いた順に返す。同じカード報酬を開き直したときは、最後に開いたときの評価だけを残す。 */
 export function floorCardEvaluations(evals: CardRewardEvaluation[], playerId: string, floor: number): CardRewardEvaluation[] {
@@ -14,13 +14,25 @@ export function floorCardEvaluations(evals: CardRewardEvaluation[], playerId: st
   return [...latest.values()].sort((a, b) => a.event_id - b.event_id);
 }
 
-/** 表示しているプレイヤーのこの階のエンシェントの評価。セーブから再開して同じ部屋に戻ったときは、最後の評価だけを返す。 */
-export function floorAncientEvaluation(evals: AncientEvaluation[], playerId: string, floor: number): AncientEvaluation | null {
-  let last: AncientEvaluation | null = null;
+/**
+ * 表示しているプレイヤーのこの階のイベントの評価を、出た順に返す。イベントのページごとに 1 件ある。
+ * セーブから再開して同じページに戻ったときは、最後の評価だけを残す。選択肢の並びが同じ評価を同じページとみなす。
+ */
+export function floorEventEvaluations(evals: EventEvaluation[], playerId: string, floor: number): EventEvaluation[] {
+  const latest = new Map<string, EventEvaluation>();
   for (const e of evals) {
-    if (e.player_id === playerId && e.floor === floor && (last == null || e.event_id > last.event_id)) last = e;
+    if (e.player_id !== playerId || e.floor !== floor) continue;
+    const key = e.options.map(o => o.text_key).join(',');
+    latest.delete(key);
+    latest.set(key, e);
   }
-  return last;
+  return [...latest.values()].sort((a, b) => a.event_id - b.event_id);
+}
+
+/** 選択肢の chip の名前。レリックをもらう選択肢はレリックの名前、それ以外は選択肢のボタンの名前。どちらも無ければキーの最後の部分。 */
+export function eventOptionLabel(o: EventEvaluation['options'][number], relicName: (id: string) => string | undefined): string {
+  if (o.relic_id) return relicName(o.relic_id) ?? o.relic_id;
+  return o.title || o.text_key.split('.').pop() || o.text_key;
 }
 
 /** 確率を % で書く。小数 1 桁、0.1% 未満か 99.9% より大きいときは小数 2 桁。 */
@@ -33,7 +45,7 @@ export function formatProb(p: number): string {
 const ALTERNATIVE_LABELS: Record<string, string> = { SKIP: 'スキップ', REROLL: 'リロール', SACRIFICE: '捧げる' };
 export const alternativeLabel = (id: string) => ALTERNATIVE_LABELS[id.toUpperCase()] ?? id;
 
-type NotOk = Exclude<CardRewardEvaluation['status'] | AncientEvaluation['status'], 'ok'>;
+type NotOk = Exclude<CardRewardEvaluation['status'] | EventEvaluation['status'], 'ok'>;
 const STATUS_TEXT: Record<NotOk, string> = {
   unknown_card: 'AI が学習していないカードがあるため、評価していません',
   unknown_relic: 'AI が学習していないレリックがあるため、評価していません',
@@ -44,4 +56,4 @@ const STATUS_TEXT: Record<NotOk, string> = {
 export const statusText = (s: NotOk) => STATUS_TEXT[s];
 
 export const EVALUATION_HELP =
-  'カード報酬を開いたときと、エンシェントが選択肢を出したときに、AI（AlphaDefect）がそれぞれの選択肢を選ぶ確率です。AI は 1 つを強く選ぶ傾向があり、100% 近い数字は、ほかの選択肢が悪いという意味ではありません。';
+  'カード報酬を開いたときと、イベントやエンシェントが選択肢を出したときに、AI（AlphaDefect）がそれぞれの選択肢を選ぶ確率です。AI は 1 つを強く選ぶ傾向があり、100% 近い数字は、ほかの選択肢が悪いという意味ではありません。';

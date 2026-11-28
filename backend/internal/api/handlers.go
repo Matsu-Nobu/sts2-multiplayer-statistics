@@ -124,7 +124,7 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if inserted && (ev.EventType == store.EventCardRewardOffered || ev.EventType == store.EventAncientOptionsOffered) {
+		if inserted && (ev.EventType == store.EventCardRewardOffered || store.IsEventOptions(ev.EventType)) {
 			offered = true
 		}
 
@@ -185,7 +185,7 @@ func (s *Server) warmSummaries(sessionID string) {
 	}()
 }
 
-// evaluateEvents は、セッションのまだ評価していない card_reward_offered と ancient_options_offered を評価サーバーで評価して保存する
+// evaluateEvents は、セッションのまだ評価していない card_reward_offered とイベントの選択肢を評価サーバーで評価して保存する
 // (docs/spec/card-evaluation.md「評価の流れ」)。mod への応答を遅らせないよう、リクエストとは別のゴルーチンで評価する。
 func (s *Server) evaluateEvents(sessionID string) {
 	if s.Evaluator == nil {
@@ -198,7 +198,7 @@ func (s *Server) evaluateEvents(sessionID string) {
 	}()
 }
 
-// EvaluatePending は、評価していない card_reward_offered か ancient_options_offered が残っているセッションを 1 つずつ評価する
+// EvaluatePending は、評価していない card_reward_offered かイベントの選択肢が残っているセッションを 1 つずつ評価する
 // (docs/spec/card-evaluation.md「評価の流れ」)。サーバーの起動時に呼ぶ。
 // 評価サーバーは 1 台なので、セッションを並べて同時に送らず、前のセッションを評価し終えてから次を送る。
 func (s *Server) EvaluatePending(ctx context.Context) (sessions int, err error) {
@@ -261,7 +261,7 @@ type sessionDoc struct {
 	Players               []store.Player                   `json:"players"`
 	Events                []json.RawMessage                `json:"events"`
 	CardRewardEvaluations []store.CardRewardEvaluationView `json:"card_reward_evaluations"`
-	AncientEvaluations    []store.AncientEvaluationView    `json:"ancient_evaluations"`
+	EventEvaluations      []store.EventEvaluationView      `json:"event_evaluations"`
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
@@ -313,9 +313,9 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load card reward evaluations")
 		return
 	}
-	ancients, err := s.Store.ListAncientEvaluations(r.Context(), id)
+	eventEvals, err := s.Store.ListEventEvaluations(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load ancient evaluations")
+		writeError(w, http.StatusInternalServerError, "failed to load event evaluations")
 		return
 	}
 	writeJSON(w, http.StatusOK, sessionDoc{
@@ -323,7 +323,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		Players:               players,
 		Events:                events,
 		CardRewardEvaluations: evals,
-		AncientEvaluations:    ancients,
+		EventEvaluations:      eventEvals,
 	})
 }
 

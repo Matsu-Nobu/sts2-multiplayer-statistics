@@ -21,17 +21,20 @@ VERSION = "v0.114.0"
 GAME_EVENT = json.loads((HERE / "fixtures" / "game_event_fool_f2.json").read_text(encoding="utf-8"))
 
 
-# エンジンで集めた、ディフェクトのネオーの選択肢の局面 (fixtures/DEFECT.ancient.frames.jsonl.gz の先頭)。
-# 選択肢は LOST_COFFER・NEOWS_TALISMAN・LEAFY_POULTICE で、戦闘の外で使えるポーションを 2 つ持っている
-ANCIENT_PAYLOAD = json.loads(next(gzip.open(HERE / "fixtures" / "DEFECT.ancient.frames.jsonl.gz", "rt")))["mod"]
+# エンジンで集めた、ディフェクトのイベントの選択肢の局面 (fixtures/DEFECT.events.frames.jsonl.gz)。
+# 先頭はネオーで、選択肢は LOST_COFFER・NEOWS_TALISMAN・LEAFY_POULTICE。戦闘の外で使えるポーションを 2 つ持っている。
+# 8 行目は審判 (TRIAL) の 2 ページ目で、選択肢は GUILTY・INNOCENT
+EVENT_ROWS = [json.loads(line)["mod"] for line in gzip.open(HERE / "fixtures" / "DEFECT.events.frames.jsonl.gz", "rt")]
+ANCIENT_PAYLOAD = EVENT_ROWS[0]
+TRIAL_PAYLOAD = EVENT_ROWS[7]
 
 
 def event(payload: dict, id_: int = 1, floor: int = 2) -> dict:
     return {"id": id_, "player_id": GAME_EVENT["player_id"], "floor": floor, "payload": payload}
 
 
-def ancient_event(payload: dict, id_: int = 1) -> dict:
-    return {**event(payload, id_, floor=1), "event_type": "ancient_options_offered"}
+def options_event(payload: dict, id_: int = 1, event_type: str = "event_options_offered") -> dict:
+    return {**event(payload, id_, floor=1), "event_type": event_type}
 
 
 class EvaluateTest(unittest.TestCase):
@@ -94,7 +97,7 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual(alone["value"], other_floor["value"])
 
     def test_ancient_options(self):
-        [r] = self.evaluator.evaluate(VERSION, [ancient_event(ANCIENT_PAYLOAD)])
+        [r] = self.evaluator.evaluate(VERSION, [options_event(ANCIENT_PAYLOAD)])
         self.assertEqual((r["status"], r["model"]), (OK, "student_e_v165018"))
         # ポーションを使う候補の確率は除き、選択肢の確率だけで和が 1 になる
         self.assertEqual(len(r["option_probs"]), 3)
@@ -106,7 +109,7 @@ class EvaluateTest(unittest.TestCase):
         # 選べない選択肢は AI の候補に入らないので、その位置の確率は None になり、残りの選択肢で和が 1 になる
         payload = copy.deepcopy(ANCIENT_PAYLOAD)
         payload["options"][1]["is_locked"] = True
-        [r] = self.evaluator.evaluate(VERSION, [ancient_event(payload)])
+        [r] = self.evaluator.evaluate(VERSION, [options_event(payload)])
         self.assertIsNone(r["option_probs"][1])
         self.assertAlmostEqual(r["option_probs"][0] + r["option_probs"][2], 1.0, places=6)
 
@@ -114,8 +117,22 @@ class EvaluateTest(unittest.TestCase):
         # BYRDINE は、ディフェクトのモデルの語彙 (2,286) より後の ID を持つ
         payload = copy.deepcopy(ANCIENT_PAYLOAD)
         payload["options"][0]["relic_id"] = "BYRDINE"
-        [r] = self.evaluator.evaluate(VERSION, [ancient_event(payload)])
+        [r] = self.evaluator.evaluate(VERSION, [options_event(payload)])
         self.assertEqual(r, {"id": 1, "status": UNKNOWN_RELIC, "model": "student_e_v165018"})
+
+    def test_event_options_of_old_mod(self):
+        # エンシェントだけを送っていた mod の ancient_options_offered も、同じ形の payload として評価する
+        [old] = self.evaluator.evaluate(VERSION, [options_event(ANCIENT_PAYLOAD, event_type="ancient_options_offered")])
+        [new] = self.evaluator.evaluate(VERSION, [options_event(ANCIENT_PAYLOAD)])
+        self.assertEqual(old, new)
+
+    def test_event_option_excluded_by_engine(self):
+        # 審判の DOUBLE_DOWN はランの放棄の確認を出すだけなので、AI の候補に入れず、その位置の確率は None になる
+        payload = copy.deepcopy(TRIAL_PAYLOAD)
+        payload["options"][1]["text_key"] = "TRIAL.pages.REJECT.options.DOUBLE_DOWN"
+        [r] = self.evaluator.evaluate(VERSION, [options_event(payload)])
+        self.assertEqual(r["option_probs"][1], None)
+        self.assertAlmostEqual(r["option_probs"][0], 1.0, places=6)
 
     def test_unknown_event_type(self):
         [r] = self.evaluator.evaluate(VERSION, [{**event(GAME_EVENT["payload"]), "event_type": "rest_site_offered"}])

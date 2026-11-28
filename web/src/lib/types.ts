@@ -287,7 +287,7 @@ export interface SessionDoc {
   players: PlayerMeta[];
   events: EventRecord[];
   card_reward_evaluations: CardRewardEvaluation[];
-  ancient_evaluations: AncientEvaluation[];
+  event_evaluations: EventEvaluation[];
 }
 
 /** カード報酬の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
@@ -302,13 +302,14 @@ export interface CardRewardEvaluation {
   alternative_probs?: Record<string, number>;
 }
 
-/** エンシェントの選択肢の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
-export interface AncientEvaluation {
+/** イベント (エンシェントを含む) の選択肢の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
+export interface EventEvaluation {
   event_id: number;
   player_id: string | null;
   floor: number | null;
-  ancient_id: string;
-  options: { relic_id: string | null; is_locked: boolean }[];
+  game_event_id: string;
+  is_ancient: boolean;
+  options: { text_key: string; title: string | null; relic_id: string | null; is_locked: boolean }[];
   status: 'ok' | 'unknown_relic' | 'unsupported_version' | 'unsupported_character' | 'invalid_payload';
   /** options の順の確率。選べない選択肢は null */
   option_probs?: (number | null)[];

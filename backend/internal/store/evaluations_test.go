@@ -16,9 +16,16 @@ func offerInput(session, uuid string, floor int, payload string) EventInput {
 	}
 }
 
+// ancientInput は、エンシェントだけを送っていた mod の ancient_options_offered。
 func ancientInput(session, uuid string, floor int, payload string) EventInput {
 	in := offerInput(session, uuid, floor, payload)
 	in.EventType = "ancient_options_offered"
+	return in
+}
+
+func eventOptionsInput(session, uuid string, floor int, payload string) EventInput {
+	in := offerInput(session, uuid, floor, payload)
+	in.EventType = "event_options_offered"
 	return in
 }
 
@@ -162,7 +169,7 @@ func TestInsertEvaluations(t *testing.T) {
 		t.Errorf("unknown_card row = %+v", got)
 	}
 
-	t.Run("エンシェントの評価は ancient_evaluations に保存する", func(t *testing.T) {
+	t.Run("エンシェントの評価は event_evaluations に保存する", func(t *testing.T) {
 		mustInsert(t, st, ancientInput("s1", "c", 1, `{}`))
 		_, targets, _ := st.EvaluationTargets(ctx, "s1")
 		id := targets[2].ID
@@ -171,7 +178,7 @@ func TestInsertEvaluations(t *testing.T) {
 			t.Fatal(err)
 		}
 		var status, probs, evaluatedAt string
-		err := st.DB().QueryRow(`SELECT status, option_probs_json, evaluated_at FROM ancient_evaluations WHERE event_id = ?`, id).
+		err := st.DB().QueryRow(`SELECT status, option_probs_json, evaluated_at FROM event_evaluations WHERE event_id = ?`, id).
 			Scan(&status, &probs, &evaluatedAt)
 		if err != nil || status != "ok" || probs != `[0.2,null,0.8]` || evaluatedAt != "2026-11-26T12:00:00Z" {
 			t.Fatalf("row = %s %s %s, err = %v", status, probs, evaluatedAt, err)
@@ -193,7 +200,7 @@ func TestInsertEvaluations(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM card_reward_evaluations) + (SELECT COUNT(*) FROM ancient_evaluations)`).Scan(&n); err != nil || n != 0 {
+	if err := st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM card_reward_evaluations) + (SELECT COUNT(*) FROM event_evaluations)`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("evaluations left = %d, err = %v", n, err)
 	}
 }
@@ -257,13 +264,16 @@ func TestListCardRewardEvaluations(t *testing.T) {
 	})
 }
 
-func TestListAncientEvaluations(t *testing.T) {
+func TestListEventEvaluations(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t, "s1", "s2")
 	mustInsert(t, st, ancientInput("s1", "a", 1, `{"event_id":"NEOW","options":[
 		{"text_key":"NEOW.pages.INITIAL.options.LOST_COFFER","is_locked":false,"relic_id":"LOST_COFFER","description_vars":[]},
 		{"text_key":"NEOW.pages.INITIAL.options.GOLDEN_PEARL","is_locked":true,"relic_id":"GOLDEN_PEARL"}],
 		"deck":[{"card_id":"STRIKE_FOOL"}]}`))
+	mustInsert(t, st, eventOptionsInput("s1", "event", 3, `{"event_id":"TRIAL","is_ancient":false,"options":[
+		{"text_key":"TRIAL.pages.INITIAL.options.ACCEPT","title":"受ける","is_locked":false},
+		{"text_key":"TRIAL.pages.INITIAL.options.REJECT","title":"断る","is_locked":false}]}`))
 	mustInsert(t, st, ancientInput("s1", "broken", 18, `{"event_id":"PAEL","options":"not an array"}`))
 	mustInsert(t, st, ancientInput("s1", "not-evaluated", 35, `{"event_id":"TANX","options":[]}`))
 	mustInsert(t, st, ancientInput("s2", "other-session", 1, `{"event_id":"NEOW","options":[]}`))
@@ -273,14 +283,15 @@ func TestListAncientEvaluations(t *testing.T) {
 	err := st.InsertEvaluations(ctx, []Evaluation{
 		{EventID: s1[0].ID, EventType: EventAncientOptionsOffered, Status: "ok", Model: &model, Value: &value,
 			OptionProbs: json.RawMessage(`[1,null]`)},
-		{EventID: s1[1].ID, EventType: EventAncientOptionsOffered, Status: "invalid_payload"},
+		{EventID: s1[1].ID, EventType: EventEventOptionsOffered, Status: "ok", OptionProbs: json.RawMessage(`[0.3,0.7]`)},
+		{EventID: s1[2].ID, EventType: EventAncientOptionsOffered, Status: "invalid_payload"},
 		{EventID: s2[0].ID, EventType: EventAncientOptionsOffered, Status: "ok"},
 	}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := st.ListAncientEvaluations(ctx, "s1")
+	got, err := st.ListEventEvaluations(ctx, "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,13 +299,19 @@ func TestListAncientEvaluations(t *testing.T) {
 	var decoded []map[string]any
 	_ = json.Unmarshal(raw, &decoded)
 	want := []map[string]any{
-		{"event_id": float64(s1[0].ID), "player_id": "76561190000000001", "floor": float64(1), "ancient_id": "NEOW",
+		// ancient_options_offered はエンシェントの評価として返す
+		{"event_id": float64(s1[0].ID), "player_id": "76561190000000001", "floor": float64(1), "game_event_id": "NEOW", "is_ancient": true,
 			"options": []any{
-				map[string]any{"relic_id": "LOST_COFFER", "is_locked": false},
-				map[string]any{"relic_id": "GOLDEN_PEARL", "is_locked": true}},
+				map[string]any{"text_key": "NEOW.pages.INITIAL.options.LOST_COFFER", "title": nil, "relic_id": "LOST_COFFER", "is_locked": false},
+				map[string]any{"text_key": "NEOW.pages.INITIAL.options.GOLDEN_PEARL", "title": nil, "relic_id": "GOLDEN_PEARL", "is_locked": true}},
 			"status": "ok", "option_probs": []any{1.0, nil}},
+		{"event_id": float64(s1[1].ID), "player_id": "76561190000000001", "floor": float64(3), "game_event_id": "TRIAL", "is_ancient": false,
+			"options": []any{
+				map[string]any{"text_key": "TRIAL.pages.INITIAL.options.ACCEPT", "title": "受ける", "relic_id": nil, "is_locked": false},
+				map[string]any{"text_key": "TRIAL.pages.INITIAL.options.REJECT", "title": "断る", "relic_id": nil, "is_locked": false}},
+			"status": "ok", "option_probs": []any{0.3, 0.7}},
 		// mod のバージョン違いで payload の形が読めない event は、選択肢を空にして status だけを返す
-		{"event_id": float64(s1[1].ID), "player_id": "76561190000000001", "floor": float64(18), "ancient_id": "PAEL",
+		{"event_id": float64(s1[2].ID), "player_id": "76561190000000001", "floor": float64(18), "game_event_id": "PAEL", "is_ancient": true,
 			"options": []any{}, "status": "invalid_payload"},
 	}
 	if !reflect.DeepEqual(decoded, want) {
@@ -303,7 +320,7 @@ func TestListAncientEvaluations(t *testing.T) {
 
 	t.Run("評価が無いセッションは空の配列", func(t *testing.T) {
 		st := openTestStore(t, "s3")
-		got, err := st.ListAncientEvaluations(ctx, "s3")
+		got, err := st.ListEventEvaluations(ctx, "s3")
 		if err != nil || got == nil || len(got) != 0 {
 			t.Fatalf("got %v, err %v", got, err)
 		}

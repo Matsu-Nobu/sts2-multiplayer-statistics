@@ -174,7 +174,7 @@ func TestComputeSessionETag(t *testing.T) {
 		kind  string
 	}{
 		{"カード報酬の評価を保存したら変わる", offerInput, EventCardRewardOffered},
-		{"エンシェントの評価を保存したら変わる", ancientInput, EventAncientOptionsOffered},
+		{"イベントの評価を保存したら変わる", eventOptionsInput, EventEventOptionsOffered},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st := openTestStore(t, "s1")

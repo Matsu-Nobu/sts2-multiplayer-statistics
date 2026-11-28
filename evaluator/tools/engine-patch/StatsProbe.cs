@@ -247,7 +247,7 @@ public sealed partial class Observation
             other_rewards = OtherRewards(d),
             // mod が送る payload（mod と同じコード）。カード報酬は報酬画面から開いたときだけ作れる
             // mod の PayloadJson と同じく、値の無い項目を省いた JSON にする
-            // エンシェントの選択肢の判断では ancient_options_offered の payload を作る
+            // イベント (エンシェントを含む) の選択肢の判断では event_options_offered の payload を作る
             mod = ModPayload(d) is { } payload
                 ? JsonDocument.Parse(JsonSerializer.Serialize(payload,
                     new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull })).RootElement
@@ -263,8 +263,8 @@ public sealed partial class Observation
     {
         if (d.Kind == DecisionKind.CardReward && RewardsFlow.ActiveChoice is MegaCrit.Sts2.Core.Rewards.CardReward cr && FakeScreens.CardReward is { } pcr)
             return new StsStats.CardRewardPayload(cr, pcr.Alternatives, RewardsFlow.ActiveSet);
-        if (d.Kind == DecisionKind.Event && RunManager.Instance.EventSynchronizer.GetLocalEvent() is MegaCrit.Sts2.Core.Models.AncientEventModel a)
-            return new StsStats.AncientPayload(a, a.CurrentOptions);
+        if (d.Kind == DecisionKind.Event && RunManager.Instance.EventSynchronizer.GetLocalEvent() is MegaCrit.Sts2.Core.Models.EventModel a)
+            return new StsStats.EventOptionsPayload(a, a.CurrentOptions, null);
         return null;
     }
 }

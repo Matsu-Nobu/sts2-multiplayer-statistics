@@ -1,8 +1,8 @@
 """mod の payload から作った観測が、AlphaDefect のエンジンが同じ局面で作った観測と一致するかを比べる。
 
 fixtures/<キャラクター>.frames.jsonl.gz の各行は、エンジンで集めたカード報酬の局面 1 つ。
-fixtures/<キャラクター>.ancient.frames.jsonl.gz の各行は、エンシェントの選択肢の局面 1 つ。戦闘の外で使えるポーションを持った局面を含む。
-frame はエンジンが書き出した観測、mod は同じ局面で mod と同じコード (CardRewardPayload.cs、AncientPayload.cs) が作った payload。
+fixtures/<キャラクター>.events.frames.jsonl.gz の各行は、イベント (エンシェントを含む) の選択肢の局面 1 つ。戦闘の外で使えるポーションを持った局面を含む。
+frame はエンジンが書き出した観測、mod は同じ局面で mod と同じコード (CardRewardPayload.cs、EventOptionsPayload.cs) が作った payload。
 どちらも tools/collect_reward_states.py で集め、tools/build_fixtures.py で作る。
 """
 import base64
@@ -50,13 +50,13 @@ class EncodeTest(unittest.TestCase):
                     self.assert_same_observation(ref, got)
                 opened.append(from_mod.offered_ids(row["mod"]))
 
-    def test_ancient_options_match_engine_observation(self):
+    def test_event_options_match_engine_observation(self):
         for ch in CHARACTERS:
-            rows = [json.loads(line) for line in gzip.open(HERE / "fixtures" / f"{ch}.ancient.frames.jsonl.gz", "rt")]
+            rows = [json.loads(line) for line in gzip.open(HERE / "fixtures" / f"{ch}.events.frames.jsonl.gz", "rt")]
             for k, row in enumerate(rows):
                 with self.subTest(character=ch, row=k):
                     ref = parse(base64.b64decode(row["frame"]))
-                    got = self.data.encoder.encode(from_mod.ancient_facts(row["mod"], row["floor"]))
+                    got = self.data.encoder.encode(from_mod.event_facts(row["mod"], row["floor"]))
                     self.assert_same_observation(ref, got)
 
 
