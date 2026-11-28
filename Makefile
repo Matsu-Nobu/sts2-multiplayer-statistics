@@ -27,7 +27,7 @@ DOCKER_DATA_DIR := $(PWD)/.docker-data
         web-dev web-dev-prod \
         app-build app-run \
         docker-build docker-run \
-        dump-catalog deploy
+        dump-catalog deploy deploy-evaluator
 
 # 個人の PC だけで使うターゲットは Makefile.local に置く (git 管理しない)。
 -include Makefile.local
@@ -54,6 +54,7 @@ help:
 	@echo ""
 	@echo "make deploy           backend のテストと web の型チェックの後、公開サーバ (Fly.io) にデプロイ"
 	@echo "                      (flyctl を入れて flyctl auth login しておく。イメージは Fly.io 側でビルドする)"
+	@echo "make deploy-evaluator 評価サーバーの試験の後、評価サーバー (Fly.io の sts2stats-eval) にデプロイ"
 	@echo ""
 	@echo "make dump-catalog [LANG=ja]  STS2 アップデート時にカタログ更新"
 	@echo "                              → STS2 を起動してランを 1 つ開始 → mod が dump"
@@ -188,3 +189,12 @@ deploy: backend-test
 	@for k in AUTH_COOKIE_KEY STEAM_WEB_API_KEY; do $(FLYCTL) secrets list -a sts2stats | grep -q $$k || \
 		{ echo "Fly.io の secrets に $$k がありません (無いとサーバが起動しない)。docs/operations.md の手順で入れてください"; exit 1; }; done
 	$(FLYCTL) deploy --remote-only
+
+# 評価サーバー (docs/spec/card-evaluation.md)。ONNX のモデルはリポジトリに入れないので、手元の evaluator/models/ にあるものをイメージに入れる。
+# インターネット向けの IP は割り当てない (backend から Fly の内部ネットワークで呼ぶ)。
+# エンシェントの評価のように、backend が評価サーバーに新しい種類の event を送る変更では、backend より先にこちらをデプロイする。
+deploy-evaluator:
+	@for m in $$(cd evaluator && python3 -c 'import json; print(" ".join(e["file"] for e in json.load(open("models/manifest.json")).values()))'); do \
+		test -f evaluator/models/$$m || { echo "evaluator/models/$$m がありません (evaluator/README.md「モデルの作り方」)"; exit 1; }; done
+	cd evaluator && .venv/bin/python -m unittest discover -s tests -t .
+	cd evaluator && $(FLYCTL) deploy --remote-only --no-public-ips

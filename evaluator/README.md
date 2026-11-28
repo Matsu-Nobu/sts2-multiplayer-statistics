@@ -58,8 +58,7 @@ AlphaDefect の重み (`.pt`) を ONNX に変換する。変換には PyTorch �
 Fly のアプリ `sts2stats-eval` に置く。インターネット向けの IP は割り当てず、Fly の内部ネットワークの IP (Flycast) だけを割り当てる。
 backend は `EVALUATOR_URL=http://sts2stats-eval.flycast` で呼ぶ。
 
-```bash
-cd evaluator
-fly deploy --no-public-ips
-fly ips allocate-v6 --private   # 初回だけ
-```
+リポジトリの一番上で `make deploy-evaluator` を実行する。`models/` に `manifest.json` のモデルがそろっていることと、試験が通ることを確かめてから、`fly deploy --remote-only --no-public-ips` でデプロイする。
+backend が評価サーバーに新しい種類の event を送る変更では、backend より先に評価サーバーをデプロイする。
+
+アプリを作った直後に 1 回だけ、`cd evaluator && fly ips allocate-v6 --private` で内部ネットワークの IP を割り当てる。
