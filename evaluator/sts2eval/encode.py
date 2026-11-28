@@ -17,10 +17,10 @@ CAND_INTS, CAND_FEATS = 5, 20
 HEADER_INTS = 34
 
 # Observation.cs の TokenKind と Zone、Decision.cs の ActionKind、RunSession の DecisionKind の値
-TK_GLOBAL, TK_CREATURE, TK_POWER, TK_CARD, TK_RELIC, TK_POTION, TK_OPTION, TK_ENCOUNTER_POOL = 1, 2, 3, 4, 5, 6, 9, 16
-Z_NONE, Z_ALLY, Z_DECK, Z_OFFER, Z_REWARD_GROUP1 = 0, 1, 7, 8, 13
-AK_USE_POTION, AK_DISCARD_POTION, AK_PICK_CARD_REWARD, AK_CARD_REWARD_ALT, AK_LEAVE, AK_EVENT_OPTION, AK_BUY = 3, 4, 7, 8, 11, 12, 14
-DK_CARD_REWARD, DK_EVENT, DK_SHOP = 3, 6, 8
+TK_GLOBAL, TK_CREATURE, TK_POWER, TK_CARD, TK_RELIC, TK_POTION, TK_OPTION, TK_SELECT_PROMPT, TK_ENCOUNTER_POOL = 1, 2, 3, 4, 5, 6, 9, 12, 16
+Z_NONE, Z_ALLY, Z_DECK, Z_OFFER, Z_UPGRADE_PREVIEW, Z_REWARD_GROUP1 = 0, 1, 7, 8, 12, 13
+AK_USE_POTION, AK_DISCARD_POTION, AK_SELECT_CARD, AK_CONFIRM_SELECTION, AK_PICK_CARD_REWARD, AK_CARD_REWARD_ALT, AK_LEAVE, AK_EVENT_OPTION, AK_BUY = 3, 4, 5, 6, 7, 8, 11, 12, 14
+DK_CARD_SELECT, DK_CARD_REWARD, DK_EVENT, DK_SHOP = 2, 3, 6, 8
 RELIC_ACTIVE, RELIC_DISABLED = 1, 2
 ENCHANT_DISABLED = 1
 
@@ -28,6 +28,10 @@ ENCHANT_DISABLED = 1
 KEYWORD_COLUMNS = {"Ethereal": 9, "Retain": 10, "Exhaust": 11, "Unplayable": 12, "Innate": 15, "Sly": 18, "Eternal": 19}
 
 MEMBERSHIP_CARD = "RELIC.MEMBERSHIP_CARD"
+# カードを選ぶ画面の決まった説明文 (Observation.GenericPrompts の順)
+GENERIC_SELECT_PROMPTS = ["TO_TRANSFORM", "TO_EXHAUST", "TO_REMOVE", "TO_ENCHANT", "TO_DISCARD", "TO_UPGRADE"]
+# 説明文の表の名前と、その説明文を持つモデルの語彙の分類 (Observation.PromptOwner)
+PROMPT_OWNER_CATEGORY = {"cards": "CARD", "relics": "RELIC", "potions": "POTION", "powers": "POWER"}
 SHOP_REMOVAL = "SHOP:CARD_REMOVAL"      # Vocab.ShopRemoval
 
 
@@ -201,13 +205,15 @@ class Encoder:
             ci = self.event_choices(f, emit, add_card, add_relic, potion_tok, deck_tok)
         elif "shop" in f:
             ci = self.shop_choices(f, emit, add_card, add_relic, potion_tok, cf)
+        elif "select" in f:
+            ci = self.select_choices(f["select"], emit, add_card, deck_tok)
         else:
             ci = self.card_reward_choices(f, emit, add_card, add_relic)
         visited = self.visited(f)
         self.encounter_pool(f, visited, emit)
 
         h = np.zeros(HEADER_INTS, np.int32)
-        h[0] = fmt; h[1] = DK_EVENT if "options" in f else DK_SHOP if "shop" in f else DK_CARD_REWARD; h[2] = len(ti); h[3] = len(ci)
+        h[0] = fmt; h[1] = DK_EVENT if "options" in f else DK_SHOP if "shop" in f else DK_CARD_SELECT if "select" in f else DK_CARD_REWARD; h[2] = len(ti); h[3] = len(ci)
         h[6] = f["act_index"]; h[7] = f["floor"]; h[8] = f["hp"]; h[9] = f["max_hp"]; h[10] = f["gold"]
         h[16] = self.v.id(f["bosses"][0]); h[17] = self.v.id(f["bosses"][1])
         act = self.t["acts"][f["act"]]
@@ -333,6 +339,53 @@ class Encoder:
         if not open_slots and f["can_remove_potions"] and any(e["kind"] == "potion" and e["stocked"] and e["enough_gold"] for e in shop):
             for p in f["potions"]:
                 ci.append([AK_DISCARD_POTION, potion_tok[p["slot"]], -1, 0, 0])
+        return ci
+
+    def select_choices(self, sel: dict, emit, add_card, deck_tok: list[int]) -> list[list[int]]:
+        """カードを選ぶ画面の判断の記録と候補 (RunSession.CardSelectDecision、Observation.AddSelectPrompt)。1 枚目を選ぶ時点だけを扱う。
+        画面の説明の記録のあとに、カードごとの候補、確定する候補、閉じる候補が並ぶ。"""
+        options = sel["options"]
+        max_n = min(sel["max"], len(options))
+        # 画面の説明の記録：0–5 決まった説明文 (鍛える・削除するなど)、6 カードやレリック自身の説明文、7 最少枚数、8 最多枚数、
+        # 9 選んだ枚数、10 閉じられるか、11 選択肢の数、12–15 どこから選ぶか (手札・戦闘の山・デッキ・そのほか)
+        feats = {7: min(sel["min"], max_n), 8: max_n, 9: 0, 10: int(sel["cancelable"]), 11: len(options)}
+        src = 0
+        table, key = sel["prompt_table"], sel["prompt_key"] or ""
+        if table == "card_selection" and key in GENERIC_SELECT_PROMPTS:
+            feats[GENERIC_SELECT_PROMPTS.index(key)] = 1
+        elif key.endswith(".selectionScreenPrompt") and table in PROMPT_OWNER_CATEGORY:
+            owner = PROMPT_OWNER_CATEGORY[table] + "." + key[:-len(".selectionScreenPrompt")]
+            if self.v.id(owner) != 1:
+                feats[6] = 1
+                src = self.v.id(owner)
+        if src == 0:
+            src = self.v.id(sel["source"])
+        method = sel["method"]
+        if method.startswith("FromHand"):
+            feats[12] = 1
+        elif method == "FromCombatPile":
+            feats[13] = 1
+        elif method.startswith("FromDeck"):
+            feats[14] = 1
+        elif method:
+            feats[15] = 1
+        emit([TK_SELECT_PROMPT, src, Z_NONE, -1, self.v.id(sel["enchantment"])], feats)
+        # 鍛える画面は、鍛えられるカードがあれば閉じられず、1 枚は選ぶ (RunSession.CardSelectDecision)
+        min_n = min(sel["min"], max_n)
+        upgrade = method == "FromDeckForUpgrade" and max_n > 0
+        if upgrade:
+            min_n = max(min_n, 1)
+        cancel = sel["cancelable"] and not upgrade
+        ci = []
+        for o in options:
+            # 鍛えたあとのカードの記録を先に足し、候補の 2 つ目の対象にする
+            b = add_card(o["upgraded"], Z_UPGRADE_PREVIEW) if o["upgraded"] else -1
+            a = deck_tok[o["deck_index"]] if o["deck_index"] is not None else add_card(o["card"], Z_OFFER)
+            ci.append([AK_SELECT_CARD, a, b, 0, 0])
+        if min_n <= 0:
+            ci.append([AK_CONFIRM_SELECTION, -1, -1, 0, 0])
+        if cancel:
+            ci.append([AK_LEAVE, -1, -1, 0, 0])
         return ci
 
     def enchant_effect(self, card: dict, fmt: int) -> dict | None:

@@ -39,6 +39,7 @@ type result struct {
 	OptionProbs      json.RawMessage `json:"option_probs"`
 	EntryProbs       json.RawMessage `json:"entry_probs"`
 	LeaveProb        *float64        `json:"leave_prob"`
+	SkipProb         *float64        `json:"skip_prob"`
 }
 
 func (c *Client) Evaluate(ctx context.Context, gameVersion *string, targets []store.EvaluationTarget) ([]store.Evaluation, error) {
@@ -78,7 +79,7 @@ func (c *Client) Evaluate(ctx context.Context, gameVersion *string, targets []st
 		evals[i] = store.Evaluation{
 			EventID: r.ID, EventType: targets[i].EventType, Status: r.Status, Model: r.Model, Value: r.Value,
 			CardProbs: nonNull(r.CardProbs), AlternativeProbs: nonNull(r.AlternativeProbs), OptionProbs: nonNull(r.OptionProbs),
-			EntryProbs: nonNull(r.EntryProbs), LeaveProb: r.LeaveProb,
+			EntryProbs: nonNull(r.EntryProbs), LeaveProb: r.LeaveProb, SkipProb: r.SkipProb,
 		}
 	}
 	return evals, nil

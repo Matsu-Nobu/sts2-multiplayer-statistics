@@ -35,6 +35,7 @@ CARD_REWARD_OFFERED = "card_reward_offered"
 # イベントの選択肢。ancient_options_offered は、エンシェントだけを送っていた mod が使っていた名前で、payload の形は同じ
 EVENT_OPTIONS_OFFERED = {"event_options_offered", "ancient_options_offered"}
 SHOP_OFFERED = "shop_offered"
+CARD_SELECT_OFFERED = "card_select_offered"
 
 
 def _character_of(e: dict) -> str:
@@ -98,6 +99,8 @@ class Evaluator:
                         results[i] = {"id": e["id"], **self._evaluate_event(data, e["floor"], p)}
                     elif kind == SHOP_OFFERED:
                         results[i] = {"id": e["id"], **self._evaluate_shop(data, e["floor"], p)}
+                    elif kind == CARD_SELECT_OFFERED:
+                        results[i] = {"id": e["id"], **self._evaluate_select(data, e["floor"], p)}
                     elif kind == CARD_REWARD_OFFERED:
                         results[i] = {"id": e["id"], **self._evaluate_one(data, e["floor"], p, list(earlier))}
                         earlier.append(from_mod.offered_ids(p))
@@ -170,6 +173,21 @@ class Evaluator:
         for i, x in zip(buys, shown[:-1].tolist()):
             entry_probs[i] = x
         return {"status": OK, "model": model.name, "value": value, "entry_probs": entry_probs, "leave_prob": float(shown[-1])}
+
+    def _evaluate_select(self, data: VersionData, floor: int, p: dict) -> dict:
+        entry = self.manifest.get(p["character_id"])
+        if entry is None:
+            return {"status": UNSUPPORTED_CHARACTER}
+        model = self._model(p["character_id"], entry)
+        if any(not 2 <= data.vocab.id("CARD." + o["card"]["card_id"]) < model.vocab_n for o in p["options"]):
+            return {"status": UNKNOWN_CARD, "model": model.name}
+        f = from_mod.select_facts(p, floor)
+        probs, value = self._run(model, data.encoder.encode(f), p)
+        # 候補は、カードを payload の options の順に並べたあとに、選ばずに確定する候補と閉じる候補が並ぶ (encode.py)。
+        # どちらもカードを選ばないので、合わせて skip_prob にする
+        n = len(p["options"])
+        return {"status": OK, "model": model.name, "value": value,
+                "card_probs": probs[:n].tolist(), "skip_prob": float(probs[n:].sum()) if len(probs) > n else None}
 
     @staticmethod
     def _run(model: "Model", obs, p: dict) -> tuple[np.ndarray, float | None]:
