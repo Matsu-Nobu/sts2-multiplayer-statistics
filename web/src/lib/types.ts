@@ -287,6 +287,7 @@ export interface SessionDoc {
   players: PlayerMeta[];
   events: EventRecord[];
   card_reward_evaluations: CardRewardEvaluation[];
+  ancient_evaluations: AncientEvaluation[];
 }
 
 /** カード報酬の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
@@ -299,4 +300,16 @@ export interface CardRewardEvaluation {
   status: 'ok' | 'unknown_card' | 'unsupported_version' | 'unsupported_character' | 'invalid_payload';
   card_probs?: number[];
   alternative_probs?: Record<string, number>;
+}
+
+/** エンシェントの選択肢の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
+export interface AncientEvaluation {
+  event_id: number;
+  player_id: string | null;
+  floor: number | null;
+  ancient_id: string;
+  options: { relic_id: string | null; is_locked: boolean }[];
+  status: 'ok' | 'unknown_relic' | 'unsupported_version' | 'unsupported_character' | 'invalid_payload';
+  /** options の順の確率。選べない選択肢は null */
+  option_probs?: (number | null)[];
 }
