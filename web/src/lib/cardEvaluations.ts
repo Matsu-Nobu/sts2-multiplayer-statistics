@@ -36,13 +36,31 @@ export function eventOptionLabel(o: EventEvaluation['options'][number], relicNam
 }
 
 /** 表示しているプレイヤーのこの階のショップの評価を、届いた順に返す。店に入ったときと、買い物のたびに 1 件ある。 */
+/**
+ * 表示しているプレイヤーのこの階のショップの評価を、評価した順に返す。
+ * セーブから再開すると店に最初から入り直すので、品ぞろえがこの階の最初の評価と同じ評価のうち、最後のものから後だけを残す。
+ */
 export function floorShopEvaluations(evals: ShopEvaluation[], playerId: string, floor: number): ShopEvaluation[] {
-  return evals.filter(e => e.player_id === playerId && e.floor === floor).sort((a, b) => a.event_id - b.event_id);
+  const mine = evals.filter(e => e.player_id === playerId && e.floor === floor).sort((a, b) => a.event_id - b.event_id);
+  if (mine.length === 0) return mine;
+  const stock = (e: ShopEvaluation) => e.entries.map(x => [x.kind, x.card_id, x.upgrade_level, x.relic_id, x.potion_id, x.cost, x.is_stocked, x.enough_gold].join('/')).join(',');
+  const entered = stock(mine[0]);
+  let start = 0;
+  mine.forEach((e, i) => { if (stock(e) === entered) start = i; });
+  return mine.slice(start);
 }
 
 /** 表示しているプレイヤーのこの階のカードを選ぶ画面の評価を、開いた順に返す。 */
 export function floorCardSelectEvaluations(evals: CardSelectEvaluation[], playerId: string, floor: number): CardSelectEvaluation[] {
-  return evals.filter(e => e.player_id === playerId && e.floor === floor).sort((a, b) => a.event_id - b.event_id);
+  const latest = new Map<string, CardSelectEvaluation>();
+  for (const e of evals) {
+    if (e.player_id !== playerId || e.floor !== floor) continue;
+    // セーブから再開して同じ画面を開き直した評価は、最後のものだけを残す
+    const key = `${e.prompt_key}:` + e.options.map(c => `${c.card_id}+${c.upgrade_level}`).join(',');
+    latest.delete(key);
+    latest.set(key, e);
+  }
+  return [...latest.values()].sort((a, b) => a.event_id - b.event_id);
 }
 
 // カードを選ぶ画面の目的 (画面の説明文のキー) ごとの見出し
