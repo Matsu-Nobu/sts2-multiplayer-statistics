@@ -244,6 +244,7 @@ Content-Type: application/json
 | `card_reward_offered` | 「card_reward_offered」 | 報酬を選ぶプレイヤー | floor のみ |
 | `event_options_offered` | 「event_options_offered」 | イベントの選択肢を選ぶプレイヤー | floor のみ |
 | `shop_offered` | 「shop_offered」 | 買い物をするプレイヤー | floor のみ |
+| `card_select_offered` | 「card_select_offered」 | カードを選ぶプレイヤー | floor のみ |
 | `item_purchased` | `item_kind`, `card_id?`, `card_name?`, `card_rarity?`, `is_upgraded?`, `relic_id?`, `relic_name?`, `potion_id?`, `potion_name?`, `gold_spent` | 購入者 | floor のみ |
 | `run_end` | `outcome` (`victory`/`death`/`abandoned`), `final_floor`, `final_hp` (`{ player_id: hp }`), `badges` (`{ player_id: [{ id, name, description, rarity }] }`) | 空 | floor のみ |
 | `combat_start` | `combat_index`, `encounter_id`, `encounter_name`, `room_type` (`Monster`/`Elite`/`Boss`) | 空 | floor + combat_index |
@@ -444,6 +445,22 @@ payload は、`card_reward_offered` の `character_id` から `rooms_this_act` �
 | `has_open_potion_slots` | ポーションの枠に空きがあるか。空きが無ければ、ポーションは買えない |
 | `can_remove_potions` | ポーションを捨てられるか |
 
+#### card_select_offered
+
+戦闘の外でカードを選ぶ画面 (休憩所で鍛える、店でカードを削除する、イベントでカードを変化させるなど) を開いた時点の、そのプレイヤーの状態と選択肢の写し。評価サーバーは、この記録から AI の評価の入力を作る (`card-evaluation.md`)。
+画面を開くたびに 1 件送る。選ぶものが無いときと、全部を選ぶしかないときは送らない。画面は自分の分しか開かないので、マルチプレイではホストのプレイヤーの分だけを送る。
+
+`GET /api/sessions/{id}` は、この event を返さない。payload は、`card_reward_offered` の `character_id` から `rooms_this_act` までと同じ項目に、次の項目を足したもの。
+
+| フィールド | 中身 |
+|---|---|
+| `options` | 選択肢のカード (画面の並び順)。`card` は `reward_card`、`deck_index` はデッキのカードなら `deck` の中の位置、`upgraded` は鍛える画面で見せる鍛えたあとのカード |
+| `min_select` / `max_select` | 選ぶ枚数の下限と上限 |
+| `cancelable` | 閉じて選ばずに済ませられるか |
+| `method` | 画面を開いたゲームの `CardSelectCmd` のメソッド名 (`FromDeckForUpgrade` など) |
+| `prompt_table` / `prompt_key` | 画面の説明文の表とキー (`card_selection` の `TO_UPGRADE` など) |
+| `source_id` / `enchantment_id` | 画面を開かせたカードやレリック、付けるエンチャント。無ければ省く |
+
 #### 戦闘内（turn-scoped）
 
 すべて `combat_index` / `turn_number` / `sequence` を持つ。戦闘中 (`CombatManager.IsInProgress`) だけ送る。
@@ -611,6 +628,9 @@ ETag は `(session_id, events の最新 received_at, events 件数, events の i
 `card_reward_evaluations` は、カード報酬の AI の評価 ([`card-evaluation.md`](./card-evaluation.md))。評価を保存した `card_reward_offered` 1 件につき 1 要素を、event の id の順に返す。
 `offered` と `alternatives` は `card_reward_offered` の payload から取る。`offered` の各カードは、ID・強化の回数・エンチャントが付いているかだけを持つ。
 `status` が `ok` でなければ、`card_probs` と `alternative_probs` は無い。評価が無いセッションでは空の配列。
+
+`card_select_evaluations` は、カードを選ぶ画面の AI の評価。評価を保存した `card_select_offered` 1 件につき 1 要素を、event の id の順に返す。
+`method`・`prompt_key`・`options` は payload から取り、各カードは ID・強化の回数・エンチャントが付いているかだけを持つ。`card_probs` は `options` の順に各カードを 1 枚目に選ぶ確率、`skip_prob` は選ばずに済ませる確率 (済ませられない画面では無い)。
 
 `shop_evaluations` は、ショップの AI の評価。評価を保存した `shop_offered` 1 件につき 1 要素を、event の id の順に返す。
 `entries` は payload の `entries` から取り、各商品は種類・ID・強化の回数・エンチャントが付いているか・値段・売り切れていないか・買えるかだけを持つ。

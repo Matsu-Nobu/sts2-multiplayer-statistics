@@ -29,6 +29,12 @@ func eventOptionsInput(session, uuid string, floor int, payload string) EventInp
 	return in
 }
 
+func selectInput(session, uuid string, floor int, payload string) EventInput {
+	in := offerInput(session, uuid, floor, payload)
+	in.EventType = "card_select_offered"
+	return in
+}
+
 func shopInput(session, uuid string, floor int, payload string) EventInput {
 	in := offerInput(session, uuid, floor, payload)
 	in.EventType = "shop_offered"
@@ -223,7 +229,7 @@ func TestInsertEvaluations(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM card_reward_evaluations) + (SELECT COUNT(*) FROM event_evaluations) + (SELECT COUNT(*) FROM shop_evaluations)`).Scan(&n); err != nil || n != 0 {
+	if err := st.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM card_reward_evaluations) + (SELECT COUNT(*) FROM event_evaluations) + (SELECT COUNT(*) FROM shop_evaluations) + (SELECT COUNT(*) FROM card_select_evaluations)`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("evaluations left = %d, err = %v", n, err)
 	}
 }
@@ -390,6 +396,36 @@ func TestListShopEvaluations(t *testing.T) {
 		// mod のバージョン違いで payload の形が読めない event は、品ぞろえを空にして status だけを返す
 		{"event_id": float64(s1[1].ID), "player_id": "76561190000000001", "floor": float64(6), "status": "invalid_payload", "entries": []any{}},
 	}
+	if !reflect.DeepEqual(decoded, want) {
+		t.Fatalf("got  %s\nwant %v", raw, want)
+	}
+}
+
+func TestListCardSelectEvaluations(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, "s1")
+	mustInsert(t, st, selectInput("s1", "a", 6, `{"method":"FromDeckForUpgrade","prompt_table":"card_selection","prompt_key":"TO_UPGRADE",
+		"options":[{"deck_index":0,"card":{"card_id":"STRIKE_FOOL","upgrade_level":0},"upgraded":{"card_id":"STRIKE_FOOL","upgrade_level":1}},
+		{"deck_index":3,"card":{"card_id":"TWIN_SHOT","upgrade_level":0,"enchantment":{"id":"SHARP"}}}],"deck":[]}`))
+	_, s1, _ := st.EvaluationTargets(ctx, "s1")
+	skip := 0.1
+	if err := st.InsertEvaluations(ctx, []Evaluation{{EventID: s1[0].ID, EventType: EventCardSelectOffered, Status: "ok",
+		CardProbs: json.RawMessage(`[0.3,0.6]`), SkipProb: &skip}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ListCardSelectEvaluations(ctx, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(got)
+	var decoded []map[string]any
+	_ = json.Unmarshal(raw, &decoded)
+	want := []map[string]any{{"event_id": float64(s1[0].ID), "player_id": "76561190000000001", "floor": float64(6),
+		"method": "FromDeckForUpgrade", "prompt_key": "TO_UPGRADE",
+		"options": []any{
+			map[string]any{"card_id": "STRIKE_FOOL", "upgrade_level": float64(0), "enchanted": false},
+			map[string]any{"card_id": "TWIN_SHOT", "upgrade_level": float64(0), "enchanted": true}},
+		"status": "ok", "card_probs": []any{0.3, 0.6}, "skip_prob": 0.1}}
 	if !reflect.DeepEqual(decoded, want) {
 		t.Fatalf("got  %s\nwant %v", raw, want)
 	}

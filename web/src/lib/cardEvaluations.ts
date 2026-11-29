@@ -1,5 +1,5 @@
 // カード報酬とイベントの選択肢の AI の評価を、階の詳細に出す形にする (spec run-overview.md「AI の評価」)。
-import type { CardRewardEvaluation, EventEvaluation, ShopEvaluation } from './types';
+import type { CardRewardEvaluation, CardSelectEvaluation, EventEvaluation, ShopEvaluation } from './types';
 
 /** 表示しているプレイヤーのこの階の評価を、開いた順に返す。同じカード報酬を開き直したときは、最後に開いたときの評価だけを残す。 */
 export function floorCardEvaluations(evals: CardRewardEvaluation[], playerId: string, floor: number): CardRewardEvaluation[] {
@@ -40,6 +40,15 @@ export function floorShopEvaluations(evals: ShopEvaluation[], playerId: string, 
   return evals.filter(e => e.player_id === playerId && e.floor === floor).sort((a, b) => a.event_id - b.event_id);
 }
 
+/** 表示しているプレイヤーのこの階のカードを選ぶ画面の評価を、開いた順に返す。 */
+export function floorCardSelectEvaluations(evals: CardSelectEvaluation[], playerId: string, floor: number): CardSelectEvaluation[] {
+  return evals.filter(e => e.player_id === playerId && e.floor === floor).sort((a, b) => a.event_id - b.event_id);
+}
+
+// カードを選ぶ画面の目的 (画面の説明文のキー) ごとの見出し
+const SELECT_LABELS: Record<string, string> = { TO_UPGRADE: '強化', TO_REMOVE: '削除', TO_TRANSFORM: '変化', TO_ENCHANT: 'エンチャント' };
+export const cardSelectLabel = (promptKey: string | null) => (promptKey && SELECT_LABELS[promptKey]) || 'カード選択';
+
 /** 確率を % で書く。小数 1 桁、0.1% 未満か 99.9% より大きいときは小数 2 桁。 */
 export function formatProb(p: number): string {
   const pct = p * 100;
@@ -50,7 +59,7 @@ export function formatProb(p: number): string {
 const ALTERNATIVE_LABELS: Record<string, string> = { SKIP: 'スキップ', REROLL: 'リロール', SACRIFICE: '捧げる' };
 export const alternativeLabel = (id: string) => ALTERNATIVE_LABELS[id.toUpperCase()] ?? id;
 
-type NotOk = Exclude<CardRewardEvaluation['status'] | EventEvaluation['status'] | ShopEvaluation['status'], 'ok'>;
+type NotOk = Exclude<CardRewardEvaluation['status'] | EventEvaluation['status'] | ShopEvaluation['status'] | CardSelectEvaluation['status'], 'ok'>;
 const STATUS_TEXT: Record<NotOk, string> = {
   unknown_card: 'AI が学習していないカードがあるため、評価していません',
   unknown_relic: 'AI が学習していないレリックがあるため、評価していません',
@@ -61,4 +70,4 @@ const STATUS_TEXT: Record<NotOk, string> = {
 export const statusText = (s: NotOk) => STATUS_TEXT[s];
 
 export const EVALUATION_HELP =
-  'カード報酬を開いたとき、イベントやエンシェントが選択肢を出したとき、ショップで買い物を選ぶときに、AI（AlphaDefect）がそれぞれの選択肢を選ぶ確率です。AI は 1 つを強く選ぶ傾向があり、100% 近い数字は、ほかの選択肢が悪いという意味ではありません。';
+  'カード報酬を開いたとき、イベントやエンシェントが選択肢を出したとき、ショップで買い物を選ぶとき、カードを選ぶ画面を開いたときに、AI（AlphaDefect）がそれぞれの選択肢を選ぶ確率です。AI は 1 つを強く選ぶ傾向があり、100% 近い数字は、ほかの選択肢が悪いという意味ではありません。';

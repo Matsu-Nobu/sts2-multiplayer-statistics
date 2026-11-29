@@ -1,5 +1,5 @@
 diff --git a/game-v0.114.0/engine/Sts2Headless/Server.cs b/game-v0.114.0/engine/Sts2Headless/Server.cs
-index bf2e7f1..f93eb48 100644
+index bf2e7f1..0fd8cce 100644
 --- a/game-v0.114.0/engine/Sts2Headless/Server.cs
 +++ b/game-v0.114.0/engine/Sts2Headless/Server.cs
 @@ -284,6 +284,53 @@ public static class Server
@@ -51,24 +51,25 @@ index bf2e7f1..f93eb48 100644
 +                    {
 +                        // 確認用（STS2 Stats の試作）：今の判断の局面の事実を書き出す
 +                        if (run == null || decision == null) throw new InvalidOperationException("尚未 reset");
-+                        Observation.AppendStatsFacts(req.GetProperty("path").GetString()!, decision);
++                        Observation.AppendStatsFacts(req.GetProperty("path").GetString()!, decision, run);
 +                    }
                      else throw new ArgumentException("未知操作 " + op);
                      decision = run!.GetDecision();
                      // 只有一个候选的决策由引擎自己走过（局面复制方案 C2，请求带 "auto_single":true 时）：不编码、不回 Python，
 diff --git a/game-v0.114.0/engine/Sts2Headless/Sts2Headless.csproj b/game-v0.114.0/engine/Sts2Headless/Sts2Headless.csproj
-index 1021135..4647e4d 100644
+index 1021135..5e1d6d2 100644
 --- a/game-v0.114.0/engine/Sts2Headless/Sts2Headless.csproj
 +++ b/game-v0.114.0/engine/Sts2Headless/Sts2Headless.csproj
-@@ -27,4 +27,11 @@
+@@ -27,4 +27,12 @@
      <RuntimeHostConfigurationOption Include="Sts2NoDownsideRelics" Value="$(MSBuildProjectDirectory)/../catalog/no_downside_relics.txt" />
    </ItemGroup>
  
-+  <!-- STS2 Stats の表の書き出しで使う。ビルドのとき -p:StsStatsModSrc=<sts2-multiplayer-statistics/mod/src> を渡す：mod と同じコードで card_reward_offered・event_options_offered・shop_offered の payload を作る -->
++  <!-- STS2 Stats の表の書き出しで使う。ビルドのとき -p:StsStatsModSrc=<sts2-multiplayer-statistics/mod/src> を渡す：mod と同じコードで card_reward_offered・event_options_offered・shop_offered・card_select_offered の payload を作る -->
 +  <ItemGroup>
 +    <Compile Include="$(StsStatsModSrc)/PlayerStatePayload.cs" Link="Engine/PlayerStatePayload.cs" />
 +    <Compile Include="$(StsStatsModSrc)/CardRewardPayload.cs" Link="Engine/CardRewardPayload.cs" />
 +    <Compile Include="$(StsStatsModSrc)/EventOptionsPayload.cs" Link="Engine/EventOptionsPayload.cs" />
 +    <Compile Include="$(StsStatsModSrc)/ShopPayload.cs" Link="Engine/ShopPayload.cs" />
++    <Compile Include="$(StsStatsModSrc)/CardSelectPayload.cs" Link="Engine/CardSelectPayload.cs" />
 +  </ItemGroup>
  </Project>
