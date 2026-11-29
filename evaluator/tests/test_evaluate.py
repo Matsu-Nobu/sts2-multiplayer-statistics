@@ -179,6 +179,20 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual([r["model"] for r in results], ["fool_ema_v24181", "student_e_v165018", "fool_ema_v24181"])
         self.assertEqual(results[0], self.evaluator.evaluate(VERSION, [fool_a])[0])
 
+    def test_card_select(self):
+        # 店でのカードの削除のように閉じられる画面では、閉じる候補の確率が skip_prob になる
+        rows = [json.loads(line)["mod"] for line in gzip.open(HERE / "fixtures" / "FOOL.selects.frames.jsonl.gz", "rt")]
+        payload = next(r for r in rows if r["cancelable"] and r["method"] != "FromDeckForUpgrade")
+        [r] = self.evaluator.evaluate(VERSION, [{**event(payload), "event_type": "card_select_offered"}])
+        self.assertEqual(r["status"], OK)
+        self.assertEqual(len(r["card_probs"]), len(payload["options"]))
+        self.assertAlmostEqual(sum(r["card_probs"]) + r["skip_prob"], 1.0, places=6)
+        # 鍛える画面は閉じられないので、skip_prob は無い
+        upgrade = next(r for r in rows if r["method"] == "FromDeckForUpgrade")
+        [u] = self.evaluator.evaluate(VERSION, [{**event(upgrade), "event_type": "card_select_offered"}])
+        self.assertEqual(u["skip_prob"], None)
+        self.assertAlmostEqual(sum(u["card_probs"]), 1.0, places=6)
+
     def test_unknown_event_type(self):
         [r] = self.evaluator.evaluate(VERSION, [{**event(GAME_EVENT["payload"]), "event_type": "rest_site_offered"}])
         self.assertEqual(r, {"id": 1, "status": INVALID_PAYLOAD})

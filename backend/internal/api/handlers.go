@@ -124,7 +124,8 @@ func (s *Server) postEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if inserted && (ev.EventType == store.EventCardRewardOffered || ev.EventType == store.EventShopOffered || store.IsEventOptions(ev.EventType)) {
+		if inserted && (ev.EventType == store.EventCardRewardOffered || ev.EventType == store.EventShopOffered ||
+			ev.EventType == store.EventCardSelectOffered || store.IsEventOptions(ev.EventType)) {
 			offered = true
 		}
 
@@ -263,6 +264,7 @@ type sessionDoc struct {
 	CardRewardEvaluations []store.CardRewardEvaluationView `json:"card_reward_evaluations"`
 	EventEvaluations      []store.EventEvaluationView      `json:"event_evaluations"`
 	ShopEvaluations       []store.ShopEvaluationView       `json:"shop_evaluations"`
+	CardSelectEvaluations []store.CardSelectEvaluationView `json:"card_select_evaluations"`
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
@@ -324,6 +326,11 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load shop evaluations")
 		return
 	}
+	selectEvals, err := s.Store.ListCardSelectEvaluations(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load card select evaluations")
+		return
+	}
 	writeJSON(w, http.StatusOK, sessionDoc{
 		Session:               sess,
 		Players:               players,
@@ -331,6 +338,7 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		CardRewardEvaluations: evals,
 		EventEvaluations:      eventEvals,
 		ShopEvaluations:       shopEvals,
+		CardSelectEvaluations: selectEvals,
 	})
 }
 

@@ -3,7 +3,8 @@
 fixtures/<キャラクター>.frames.jsonl.gz の各行は、エンジンで集めたカード報酬の局面 1 つ。
 fixtures/<キャラクター>.events.frames.jsonl.gz の各行は、イベント (エンシェントを含む) の選択肢の局面 1 つ。戦闘の外で使えるポーションを持った局面を含む。
 fixtures/<キャラクター>.shops.frames.jsonl.gz の各行は、ショップの局面 1 つ。ポーションを持たせたランで集めた。
-frame はエンジンが書き出した観測、mod は同じ局面で mod と同じコード (CardRewardPayload.cs、EventOptionsPayload.cs、ShopPayload.cs) が作った payload。
+fixtures/<キャラクター>.selects.frames.jsonl.gz の各行は、戦闘の外でカードを選ぶ画面の局面 1 つ。
+frame はエンジンが書き出した観測、mod は同じ局面で mod と同じコード (CardRewardPayload.cs、EventOptionsPayload.cs、ShopPayload.cs、CardSelectPayload.cs) が作った payload。
 どちらも tools/collect_reward_states.py で集め、tools/build_fixtures.py で作る。
 """
 import base64
@@ -50,6 +51,15 @@ class EncodeTest(unittest.TestCase):
                     got = self.data.encoder.encode(from_mod.facts(row["mod"], row["floor"], self.data.no_downside, opened))
                     self.assert_same_observation(ref, got)
                 opened.append(from_mod.offered_ids(row["mod"]))
+
+    def test_card_select_matches_engine_observation(self):
+        for ch in CHARACTERS:
+            rows = [json.loads(line) for line in gzip.open(HERE / "fixtures" / f"{ch}.selects.frames.jsonl.gz", "rt")]
+            for k, row in enumerate(rows):
+                with self.subTest(character=ch, row=k):
+                    ref = parse(base64.b64decode(row["frame"]))
+                    got = self.data.encoder.encode(from_mod.select_facts(row["mod"], row["floor"]))
+                    self.assert_same_observation(ref, got)
 
     def test_shop_matches_engine_observation(self):
         for ch in CHARACTERS:

@@ -187,3 +187,18 @@ def shop_facts(p: dict, floor: int) -> dict:
         "can_remove_potions": p["can_remove_potions"],
         "usable_potion_slots": [x["slot"] for x in p["potions"] if x["usable"]],
     }
+
+
+def select_facts(p: dict, floor: int) -> dict:
+    """card_select_offered の payload を直す。options の各カードは、デッキのカードならデッキの位置 (deck_index) を持つ。"""
+    return {
+        **state(p, floor),
+        "select": {
+            "options": [{"deck_index": o.get("deck_index"), "card": card(o["card"]),
+                         "upgraded": card(o["upgraded"]) if o.get("upgraded") else None} for o in p["options"]],
+            "min": p["min_select"], "max": p["max_select"], "cancelable": p["cancelable"], "method": p["method"],
+            "prompt_table": p.get("prompt_table"), "prompt_key": p.get("prompt_key"),
+            "source": p.get("source_id"), "enchantment": p.get("enchantment_id"),
+        },
+        "usable_potion_slots": [],
+    }

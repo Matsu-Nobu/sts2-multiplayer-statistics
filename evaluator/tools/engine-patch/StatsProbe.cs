@@ -206,7 +206,7 @@ public sealed partial class Observation
         finally { ClearFormat(); }
     }
 
-    public static void AppendStatsFacts(string path, Decision d)
+    public static void AppendStatsFacts(string path, Decision d, RunSession run)
     {
         var s = RunSession.State;
         var me = s.Players[0];
@@ -248,7 +248,7 @@ public sealed partial class Observation
             // mod が送る payload（mod と同じコード）。カード報酬は報酬画面から開いたときだけ作れる
             // mod の PayloadJson と同じく、値の無い項目を省いた JSON にする
             // イベント (エンシェントを含む) の選択肢の判断では event_options_offered の payload を作る
-            mod = ModPayload(d) is { } payload
+            mod = ModPayload(d, run) is { } payload
                 ? JsonDocument.Parse(JsonSerializer.Serialize(payload,
                     new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull })).RootElement
                 : (JsonElement?)null,
@@ -259,7 +259,7 @@ public sealed partial class Observation
     }
 
     /// <summary>この判断の局面で mod が送る payload。mod が送らない判断なら null。</summary>
-    static object? ModPayload(Decision d)
+    static object? ModPayload(Decision d, RunSession run)
     {
         if (d.Kind == DecisionKind.CardReward && RewardsFlow.ActiveChoice is MegaCrit.Sts2.Core.Rewards.CardReward cr && FakeScreens.CardReward is { } pcr)
             return new StsStats.CardRewardPayload(cr, pcr.Alternatives, RewardsFlow.ActiveSet);
@@ -267,6 +267,11 @@ public sealed partial class Observation
             return new StsStats.EventOptionsPayload(a, a.CurrentOptions, null);
         if (d.Kind == DecisionKind.Shop && RunSession.State.CurrentRoom is MegaCrit.Sts2.Core.Rooms.MerchantRoom)
             return new StsStats.ShopPayload(RunManager.Instance.MerchantSynchronizer.GetLocalInventory());
+        // 戦闘の外でカードを選ぶ画面 (選び始めの 1 枚目だけ。mod も画面を開いたときに 1 回送る)
+        if (d.Kind == DecisionKind.CardSelect && !MegaCrit.Sts2.Core.Combat.CombatManager.Instance.IsInProgress
+            && run.Selecting is { } pc && run.SelectedIndices.Count == 0 && pc.Info is { } info)
+            return new StsStats.CardSelectPayload(RunSession.State.Players[0], pc.Options, pc.Min, pc.Max, pc.Cancelable,
+                info.Method, info.PromptTable, info.PromptKey, info.Source, info.Enchantment);
         return null;
     }
 }

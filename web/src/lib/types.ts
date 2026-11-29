@@ -289,6 +289,7 @@ export interface SessionDoc {
   card_reward_evaluations: CardRewardEvaluation[];
   event_evaluations: EventEvaluation[];
   shop_evaluations: ShopEvaluation[];
+  card_select_evaluations: CardSelectEvaluation[];
 }
 
 /** カード報酬の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
@@ -301,6 +302,20 @@ export interface CardRewardEvaluation {
   status: 'ok' | 'unknown_card' | 'unsupported_version' | 'unsupported_character' | 'invalid_payload';
   card_probs?: number[];
   alternative_probs?: Record<string, number>;
+}
+
+/** 戦闘の外でカードを選ぶ画面の AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */
+export interface CardSelectEvaluation {
+  event_id: number;
+  player_id: string | null;
+  floor: number | null;
+  method: string;
+  prompt_key: string | null;
+  options: { card_id: string; upgrade_level: number; enchanted: boolean }[];
+  status: 'ok' | 'unknown_card' | 'unsupported_version' | 'unsupported_character' | 'invalid_payload';
+  card_probs?: number[];
+  /** カードを選ばない確率。選ばずに済ませられない画面では無い */
+  skip_prob?: number;
 }
 
 /** ショップの AI の評価 (spec api.md「GET /api/sessions/{id}」、card-evaluation.md)。 */

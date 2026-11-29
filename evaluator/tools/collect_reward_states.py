@@ -2,9 +2,10 @@
 戦闘は手元のエンジンの resolve 操作で勝ったことにし、戦闘の外の選択はランダムに選ぶ。
 --events を付けると、カード報酬の代わりに、イベント (エンシェントを含む) の選択肢の局面を集める。
 --shops を付けると、カード報酬の代わりに、ショップの局面を集める。
+--selects を付けると、カード報酬の代わりに、戦闘の外でカードを選ぶ画面の局面を集める。
 --potions を付けると、ランの始めにポーションを持たせる。戦闘の外で使えるポーションはランダムな操作がすぐに使ってしまうので、
 それを持った局面を集めるときに使う。
-使い方: python -I collect_reward_states.py <game-v0.114.0> <出力フォルダ> <ラン数> [--events | --shops] [--potions]
+使い方: python -I collect_reward_states.py <game-v0.114.0> <出力フォルダ> <ラン数> [--events | --shops | --selects] [--potions]
 """
 import json
 import random
@@ -20,6 +21,7 @@ from sts2env.protocol import parse, DecisionKind  # noqa: E402
 out_dir, n_runs = Path(sys.argv[2]), int(sys.argv[3])
 events = "--events" in sys.argv
 shops = "--shops" in sys.argv
+selects = "--selects" in sys.argv
 give_potions = "--potions" in sys.argv
 # Usage が AnyTime のポーション（戦闘の外でも使える）と、戦闘中にだけ使えるポーション
 ANYTIME_POTIONS = ["AMBERGRIS", "BLOOD_POTION", "ENTROPIC_BREW", "FOUL_POTION", "FRUIT_JUICE"]
@@ -62,7 +64,7 @@ with Sts2Env() as env:
                     print("give up:", str(ex)[:80], flush=True)
                     break
                 continue
-            if o.decision == (DecisionKind.EVENT if events else DecisionKind.SHOP if shops else DecisionKind.CARD_REWARD):
+            if o.decision == (DecisionKind.EVENT if events else DecisionKind.SHOP if shops else DecisionKind.CARD_SELECT if selects else DecisionKind.CARD_REWARD):
                 facts_path = out_dir / f"{ch}.facts.jsonl"
                 tmp = out_dir / "last.facts.jsonl"
                 tmp.unlink(missing_ok=True)
@@ -70,7 +72,7 @@ with Sts2Env() as env:
                     raise RuntimeError("stats_facts の後のフレームが変わった")
                 line = tmp.read_text(encoding="utf-8")
                 # イベントとショップの判断のうち、mod が payload を作るもの (偽の商人を除く) だけを残す
-                if not (events or shops) or json.loads(line).get("mod"):
+                if not (events or shops or selects) or json.loads(line).get("mod"):
                     with open(facts_path, "a", encoding="utf-8") as f:
                         f.write(line)
                     files[ch].write(struct.pack("<I", len(buf))); files[ch].write(buf)

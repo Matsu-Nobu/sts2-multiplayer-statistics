@@ -53,6 +53,8 @@ for bin_path in sorted(probe.glob("*.bin")):
                 fk = from_mod.event_facts(mod, fk["floor"])
             elif "entries" in mod:     # ショップ（collect_reward_states.py --shops）
                 fk = from_mod.shop_facts(mod, fk["floor"])
+            elif "method" in mod:      # カードを選ぶ画面（collect_reward_states.py --selects）
+                fk = from_mod.select_facts(mod, fk["floor"])
             else:
                 fk = from_mod.facts(mod, fk["floor"], no_downside, opened)
                 opened.append(from_mod.offered_ids(mod))

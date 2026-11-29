@@ -7,7 +7,7 @@
   import Chip from './ui/Chip.svelte';
   import EmptyState from './ui/EmptyState.svelte';
   import InfoTip from './ui/InfoTip.svelte';
-  import { floorCardEvaluations, floorEventEvaluations, floorShopEvaluations, eventOptionLabel, formatProb, alternativeLabel, statusText, EVALUATION_HELP } from '../lib/cardEvaluations';
+  import { floorCardEvaluations, floorEventEvaluations, floorShopEvaluations, floorCardSelectEvaluations, cardSelectLabel, eventOptionLabel, formatProb, alternativeLabel, statusText, EVALUATION_HELP } from '../lib/cardEvaluations';
 
   interface Props { f: FloorSummary }
   let { f }: Props = $props();
@@ -21,7 +21,8 @@
   let evals      = $derived(floorCardEvaluations(s.doc.card_reward_evaluations, s.player, f.floor));
   let eventEvals = $derived(floorEventEvaluations(s.doc.event_evaluations, s.player, f.floor));
   let shopEvals  = $derived(floorShopEvaluations(s.doc.shop_evaluations, s.player, f.floor));
-  let hasEval    = $derived(evals.length > 0 || eventEvals.length > 0 || shopEvals.length > 0);
+  let selectEvals = $derived(floorCardSelectEvaluations(s.doc.card_select_evaluations, s.player, f.floor));
+  let hasEval    = $derived(evals.length > 0 || eventEvals.length > 0 || shopEvals.length > 0 || selectEvals.length > 0);
   const cardLabel = (id: string, upgraded: boolean) => s.catalog?.card(id, upgraded)?.name ?? (s.cardNames[id] ?? id) + (upgraded ? '+' : '');
 </script>
 
@@ -161,6 +162,24 @@
                     sub={x.p == null ? '' : formatProb(x.p)} subClass="{x.p != null && x.p === top ? 'text-slate-100 font-semibold' : 'text-slate-400'} text-xs tabular" />
             {/each}
             {#if a.status !== 'ok'}<span class="text-sm text-slate-400 self-center">{statusText(a.status)}</span>{/if}
+          </div>
+        </div>
+      {/each}
+      {#each selectEvals as cs (cs.event_id)}
+        {@const top = cs.status === 'ok' ? Math.max(cs.skip_prob ?? -1, ...(cs.card_probs ?? [])) : -1}
+        {@const cls = (p: number | undefined) => `${p != null && p === top ? 'text-slate-100 font-semibold' : 'text-slate-400'} text-xs tabular`}
+        <div class="py-1.5 space-y-1">
+          <div class="text-xs text-slate-400">{cardSelectLabel(cs.prompt_key)}</div>
+          <div class="flex flex-wrap gap-1.5">
+            {#each cs.options as c, j}
+              <CardChip label={cardLabel(c.card_id, c.upgrade_level > 0)} rarity={s.catalog?.card(c.card_id)?.rarity} upgraded={c.upgrade_level > 0} enchanted={c.enchanted}
+                        sub={cs.card_probs?.[j] == null ? '' : formatProb(cs.card_probs[j])} subClass={cls(cs.card_probs?.[j])} tip={cardTip(s.catalog, c.card_id, c.upgrade_level > 0)} />
+            {/each}
+            {#if cs.status === 'ok'}
+              {#if cs.skip_prob != null}<Chip label="スキップ" sub={formatProb(cs.skip_prob)} subClass={cls(cs.skip_prob)} />{/if}
+            {:else}
+              <span class="text-sm text-slate-400 self-center">{statusText(cs.status)}</span>
+            {/if}
           </div>
         </div>
       {/each}
