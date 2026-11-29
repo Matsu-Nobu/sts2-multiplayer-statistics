@@ -63,3 +63,5 @@ docs/       設計ドキュメント
 ## ライセンス
 
 MIT License — [`LICENSE`](LICENSE)
+
+ゲームのデータと AlphaDefect の扱いは [`NOTICE.md`](NOTICE.md) にある。

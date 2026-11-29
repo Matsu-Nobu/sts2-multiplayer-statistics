@@ -14,7 +14,7 @@
 | `tools/` | 表とモデルを作る道具 |
 | `tests/` | 試験 |
 
-`encode.py` は、AlphaDefect のエンジンの観測の符号化 (`Observation.cs` ほか) のうち、戦闘の外のカード報酬とイベントの判断に使う部分を Python に移したもの。
+`encode.py` は、AlphaDefect のエンジンの観測の符号化 (`Observation.cs` ほか) のうち、戦闘の外のカード報酬とイベントの判断に使う部分を Python に移したもの。ライセンスは [`NOTICE.md`](../NOTICE.md) にある。
 
 ## 開発
 
