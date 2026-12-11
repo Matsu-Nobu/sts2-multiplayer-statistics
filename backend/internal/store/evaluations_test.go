@@ -430,3 +430,70 @@ func TestListCardSelectEvaluations(t *testing.T) {
 		t.Fatalf("got  %s\nwant %v", raw, want)
 	}
 }
+
+func TestMigrationReevaluateUnsupportedVersion(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, "s1")
+	inputs := []EventInput{
+		offerInput("s1", "card-unsupported", 2, `{}`),
+		offerInput("s1", "card-ok", 3, `{}`),
+		eventOptionsInput("s1", "event-unsupported", 4, `{}`),
+		shopInput("s1", "shop-unsupported", 5, `{}`),
+		selectInput("s1", "select-unsupported", 6, `{}`),
+	}
+	for _, in := range inputs {
+		mustInsert(t, st, in)
+	}
+	_, targets, err := st.EvaluationTargets(ctx, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evals []Evaluation
+	for i, o := range targets {
+		status := "unsupported_version"
+		if inputs[i].EventUUID == "card-ok" {
+			status = "ok"
+		}
+		evals = append(evals, Evaluation{EventID: o.ID, EventType: o.EventType, Status: status})
+	}
+	if err := st.InsertEvaluations(ctx, evals, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, pending, _ := st.EvaluationTargets(ctx, "s1"); pending != nil {
+		t.Fatalf("before migration: %d events pending, want none", len(pending))
+	}
+
+	body, err := migrationsFS.ReadFile("migrations/018_reevaluate_unsupported_version.sql")
+	if err != nil {
+		t.Fatalf("read migration: %v", err)
+	}
+	if _, err := st.DB().Exec(string(body)); err != nil {
+		t.Fatalf("apply migration: %v", err)
+	}
+
+	var statuses []string
+	rows, err := st.DB().Query(`
+		SELECT status FROM card_reward_evaluations UNION ALL SELECT status FROM event_evaluations
+		UNION ALL SELECT status FROM shop_evaluations UNION ALL SELECT status FROM card_select_evaluations`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		statuses = append(statuses, s)
+	}
+	if want := []string{"ok"}; !reflect.DeepEqual(statuses, want) {
+		t.Errorf("stored statuses = %v, want %v", statuses, want)
+	}
+	ids, err := st.SessionsWithPendingEvaluations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"s1"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("sessions with pending evaluations = %v, want %v", ids, want)
+	}
+}
