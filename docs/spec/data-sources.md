@@ -33,7 +33,7 @@ web 側で重複除去が必要になったら、それはソースの選び方�
 
 ### セーブデータの履歴の取り込み
 
-ゲームは、ランが終わるたびに、そのランの記録を履歴ファイル (`saves/history/{開始時刻}.run`、型は `RunHistory`) に保存する。履歴ファイルの `MapPointHistory` は、ゲーム中の階ごとの記録と同じ型 (`MapPointHistoryEntry`) である。mod は、BaseLib の mod 設定画面の「セーブデータを送る」のボタンが押されたときだけ、履歴ファイルを読んでサーバに送る。BaseLib が読み込まれていないときは、このボタンを出さない。
+ゲームは、ランが終わるたびに、そのランの記録を履歴ファイル (`saves/history/{開始時刻}.run`、型は `RunHistory`) に保存する。履歴ファイルの `MapPointHistory` は、ゲーム中の階ごとの記録と同じ型 (`MapPointHistoryEntry`) である。mod は、BaseLib の mod 設定画面の「セーブデータを送る」のボタンが押されたときだけ、履歴ファイルを読んでサーバに送る。BaseLib はこの mod の依存で、ゲームは BaseLib が無いとこの mod を読み込まない。ボタンを置く DLL (`StsStatsBaseLib.dll`) は、マニフェストの `extra_dlls` に書いてゲームに読み込ませる。
 
 | 何 | 正規ソース | 送る先 |
 |---|---|---|

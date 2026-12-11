@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     BaseLib の mod 設定画面に「セーブデータを送る」を出す DLL (docs/spec/data-sources.md「セーブデータの履歴の取り込み」)。
-    StsStats.dll が、BaseLib が読み込まれているときだけこの DLL を読み込む。
+    ゲームが StsStats.json の extra_dlls からこの DLL を読み込む。
     STS2_DATA_DIR は mod/build.sh が .env から読み込む。BaseLib は Workshop のフォルダから参照する。
   -->
   <PropertyGroup>

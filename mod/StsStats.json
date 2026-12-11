@@ -6,6 +6,8 @@
   "version": "0.5.0",
   "has_pck": false,
   "has_dll": true,
-  "dependencies": [],
+  "extra_dlls": ["StsStatsBaseLib.dll"],
+  "dependencies": [{"id": "BaseLib"}],
+  "min_game_version": "v0.115.0",
   "affects_gameplay": false
 }
