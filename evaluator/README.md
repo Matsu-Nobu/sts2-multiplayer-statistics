@@ -9,7 +9,7 @@
 |---|---|
 | `sts2eval/` | HTTP の入り口 (`server.py`)、評価 (`evaluate.py`)、payload から観測を作る処理 (`from_mod.py`、`encode.py`) |
 | `sts2env/`・`sts2rl/` | AlphaDefect の `python/` から写した `protocol.py` と `features.py` (MIT ライセンス、`sts2env/LICENSE.AlphaDefect`) |
-| `data/<ゲームのバージョン>/` | ゲームのバージョンごとの表 |
+| `data/<ゲームのバージョン>/` | ゲームのバージョンごとの表。表を持たないバージョンは、`based_on.json` で前のバージョンの表を流用する |
 | `models/` | キャラクターごとの ONNX のモデルと `manifest.json`。`.onnx` はリポジトリに入れない |
 | `tools/` | 表とモデルを作る道具 |
 | `tests/` | 試験 |

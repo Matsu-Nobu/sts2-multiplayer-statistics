@@ -61,6 +61,18 @@ class EvaluateTest(unittest.TestCase):
         [r] = self.evaluator.evaluate("v0.0.0", [event(GAME_EVENT["payload"])])
         self.assertEqual(r, {"id": 1, "status": UNSUPPORTED_VERSION})
 
+    def test_version_based_on_earlier_version(self):
+        # v0.115.0 は v0.114.0 の表を流用する。ディフェクトは v0.115.0 で変わっていないので、v0.114.0 と同じ評価になる
+        [r] = self.evaluator.evaluate("v0.115.0", [options_event(ANCIENT_PAYLOAD)])
+        [base] = self.evaluator.evaluate(VERSION, [options_event(ANCIENT_PAYLOAD)])
+        self.assertEqual(r["status"], OK)
+        self.assertEqual(r, base)
+
+    def test_character_changed_in_version(self):
+        # フールのカードは v0.115.0 で変わったので、v0.114.0 の表では評価しない
+        [r] = self.evaluator.evaluate("v0.115.0", [event(GAME_EVENT["payload"])])
+        self.assertEqual(r, {"id": 1, "status": UNSUPPORTED_VERSION})
+
     def test_unsupported_character(self):
         payload = copy.deepcopy(GAME_EVENT["payload"])
         payload["character_id"] = "UNKNOWN_CHARACTER"

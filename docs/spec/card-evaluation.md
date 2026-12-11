@@ -84,7 +84,7 @@ ONNX に書き出したモデルは、書き出しの道具 (`torch.export`) が
 | `status` | いつ |
 |---|---|
 | `ok` | 評価した |
-| `unsupported_version` | 評価サーバーが、そのゲームのバージョンの表を持っていない。セッションの `game_version` が無いときも含む |
+| `unsupported_version` | 評価サーバーが、そのゲームのバージョンの表を持っていない。セッションの `game_version` が無いときと、前のバージョンの表を流用するバージョンで、そのバージョンでカードが変わったキャラクターのときも含む |
 | `unsupported_character` | 評価サーバーが、そのキャラクターのモデルを持っていない |
 | `unknown_card` | カード報酬で提示されたカードに、モデルが学習していないカードがある |
 | `unknown_relic` | イベントの選択肢でもらえるレリックに、モデルが学習していないレリックがある |
@@ -126,6 +126,7 @@ backend はカードを選ぶ画面の評価を `card_select_evaluations` に、
 | `data/<バージョン>/vocab.txt`・`aliases.txt`・`no_downside_relics.txt` | AlphaDefect の `engine/catalog/` の写し |
 | `data/<バージョン>/tables.json` | カードの記録・ポーション・幕の敵の一覧など、ゲームのデータで決まる値。AlphaDefect のエンジンから書き出す |
 | `data/<バージョン>/enchant_effects.json.gz` | エンチャントがカードの記録を変える量 |
+| `data/<バージョン>/based_on.json` | 表を持たないバージョンで、流用する前のバージョン (`base`) と、そのバージョンでカードが変わったので評価しないキャラクター (`changed_characters`)。このファイルがあるバージョンには、ほかのファイルを置かない |
 | `models/<キャラクター>.onnx` | AlphaDefect の重みを ONNX に変換したもの。リポジトリには入れない |
 | `models/manifest.json` | キャラクターごとの、モデルのファイル・重みの名前・学習した語彙の数・観測の形式 |
 
@@ -133,3 +134,5 @@ backend はカードを選ぶ画面の評価を `card_select_evaluations` に、
 
 - ディフェクト・リージェント・サイレントのモデルは、学習のあとでゲームに増えたカードとレリックを知らない。そのため、これらを含むカード報酬・ショップ・イベントは `unknown_card` か `unknown_relic` になり、評価しない。
 - AlphaDefect の重みは v0.114.0 で学習されていない。v0.114.0 で作り直されたフールのカードは、AI が古い効果のつもりで評価する。
+- AlphaDefect は v0.115.0 に対応していないので、評価サーバーは v0.115.0 のランを v0.114.0 の表で評価する。v0.115.0 でカードが変わったフールとネクロバインダーは評価しない。ほかのキャラクターのカード報酬に、フールかネクロバインダーの変わったカードが出たときは、古い効果のまま評価する。
+- backend は、評価を保存した event を評価し直さない。表を足したバージョンのランを評価し直すには、`unsupported_version` の評価を消す migration を足す (`backend/internal/store/migrations/018_reevaluate_unsupported_version.sql`)。

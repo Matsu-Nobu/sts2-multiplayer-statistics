@@ -22,7 +22,7 @@ from .encode import Encoder, Vocab
 
 # 結果の status。ok 以外のときは probs と value を返さない
 OK = "ok"
-UNSUPPORTED_VERSION = "unsupported_version"      # 表を持っていないゲームのバージョン
+UNSUPPORTED_VERSION = "unsupported_version"      # 表を持っていないゲームのバージョンか、そのバージョンで変わったキャラクター
 UNSUPPORTED_CHARACTER = "unsupported_character"  # モデルを持っていないキャラクター
 UNKNOWN_CARD = "unknown_card"                    # 選択肢に、モデルが学習していないカードがある
 UNKNOWN_RELIC = "unknown_relic"                  # イベントの選択肢に、モデルが学習していないレリックがある
@@ -49,6 +49,8 @@ class VersionData:
     encoder: Encoder
     vocab: Vocab
     no_downside: set[str]
+    # 前のバージョンの表を流用するバージョンで、カードが変わったので評価しないキャラクター
+    changed_characters: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -71,7 +73,7 @@ class Evaluator:
         self.lock = threading.Lock()
 
     def supported_versions(self) -> list[str]:
-        return sorted(d.name for d in self.data_dir.iterdir() if (d / "tables.json").exists())
+        return sorted(d.name for d in self.data_dir.iterdir() if (d / "tables.json").exists() or (d / "based_on.json").exists())
 
     def evaluate(self, game_version: str, events: list[dict]) -> list[dict]:
         """events は 1 つのランの評価する event を、届いた順に並べたもの。各要素は id・player_id・floor・payload と、event_type を持つ。
@@ -88,7 +90,7 @@ class Evaluator:
                 p = e["payload"]
                 key = (e["player_id"], e["floor"])
                 earlier = opened.setdefault(key, [])
-                if data is None:
+                if data is None or _character_of(e) in data.changed_characters:
                     results[i] = {"id": e["id"], "status": UNSUPPORTED_VERSION}
                     continue
                 # mod のバージョンによって payload の形が違うことがある。形の合わない event は、その event だけを結果に記録し、
@@ -209,6 +211,14 @@ class Evaluator:
     def _version(self, game_version: str) -> VersionData | None:
         if game_version not in self.versions:
             d = self.data_dir / game_version
+            if (d / "based_on.json").exists():
+                based_on = json.loads((d / "based_on.json").read_text(encoding="utf-8"))
+                base = self._version(based_on["base"])
+                if base is None:
+                    raise FileNotFoundError(f"{d / 'based_on.json'} の base {based_on['base']} の表が無い")
+                self.versions[game_version] = VersionData(base.encoder, base.vocab, base.no_downside,
+                                                          frozenset(based_on["changed_characters"]))
+                return self.versions[game_version]
             if not (d / "tables.json").exists():
                 return None
             tables = json.loads((d / "tables.json").read_text(encoding="utf-8"))
