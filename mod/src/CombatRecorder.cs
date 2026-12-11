@@ -49,10 +49,13 @@ internal static class CombatRecorder
         ValueProp props,
         Creature? dealer,
         CardModel? cardSource,
+        DamagePreviewTiming timing,
         HpLossHookPhase phases,
         ref IEnumerable<AbstractModel> modifiers,
         decimal __result)
     {
+        // ダメージの表示のための計算は記録しない
+        if (timing != DamagePreviewTiming.None) return;
         try { ModifierLog.RecordHpLost(target, amount, props, dealer, cardSource, phases, modifiers, __result); }
         catch (Exception ex) { Log.Error($"[StsStats] ModifyHpLost postfix error: {ex.Message}"); }
     }

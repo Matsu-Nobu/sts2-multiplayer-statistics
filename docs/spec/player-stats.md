@@ -167,7 +167,7 @@
 | 敵と被ダメージ | `rooms` の戦闘の部屋 (`Monster` / `Elite` / `Boss`) の `model_id` と `model_name`、`hp.damage_taken` |
 | 死んだ戦闘 | 死んだゲームの最後の階の戦闘の部屋 |
 | Act | `act_index`。カードの提示の Act は、そのカードが出てきた階の `act_index` |
-| ゲームのバージョン | セッションを作るときに mod が送る `game_version` (ゲームのフォルダの `release_info.json` の `version`)。この値を記録する前に作ったゲームは、すべて v0.113.1 とする |
+| ゲームのバージョン | セッションを作るときに mod が送る `game_version` (ゲームのバージョン)。この値を記録する前に作ったゲームは、すべて v0.113.1 とする |
 | 休憩所の選択 | `rest_site_choices` |
 | エンシェント | `ancient_choices` (`was_chosen`) がある階の部屋の `model_id` と `model_name` |
 | イベント | `ancient_choices` が無く `event_choices` がある階の部屋の `model_id` と `model_name`、`event_choices`。部屋の `model_id` が `NEOW` の階は除く |

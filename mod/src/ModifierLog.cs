@@ -29,7 +29,8 @@ internal static class ModifierLog
 {
     internal sealed record Step(string Phase, AbstractModel? Model, decimal Value);
 
-    internal sealed record Record(bool IsHpLost, Creature? Target, Creature? Dealer, decimal Base, decimal Final, List<Step> Steps);
+    internal sealed record Record(bool IsHpLost, Creature? Target, Creature? Dealer, decimal Base, decimal Final, List<Step> Steps,
+        HpLossHookPhase Phases = HpLossHookPhase.None);
 
     internal sealed class Scope
     {
@@ -156,18 +157,18 @@ internal static class ModifierLog
             }
             if (phases.HasFlag(HpLossHookPhase.BeforeOsty))
             {
-                Phase((m, n) => m.ModifyHpLostBeforeOsty(target, n, props, dealer, cardSource));
-                Phase((m, n) => m.ModifyHpLostBeforeOstyLate(target, n, props, dealer, cardSource));
+                Phase((m, n) => m.ModifyHpLostBeforeOsty(target, n, props, dealer, cardSource, DamagePreviewTiming.None));
+                Phase((m, n) => m.ModifyHpLostBeforeOstyLate(target, n, props, dealer, cardSource, DamagePreviewTiming.None));
             }
             if (phases.HasFlag(HpLossHookPhase.AfterOsty))
             {
-                Phase((m, n) => m.ModifyHpLostAfterOsty(target, n, props, dealer, cardSource));
-                Phase((m, n) => m.ModifyHpLostAfterOstyLate(target, n, props, dealer, cardSource));
+                Phase((m, n) => m.ModifyHpLostAfterOsty(target, n, props, dealer, cardSource, DamagePreviewTiming.None));
+                Phase((m, n) => m.ModifyHpLostAfterOstyLate(target, n, props, dealer, cardSource, DamagePreviewTiming.None));
             }
         }
         catch (Exception ex) { Log.Error($"[StsStats] ModifierLog.RecordHpLost error: {ex.Message}"); }
         if (Math.Abs(num - result) > 0.01m) steps.Add(new Step("hp_lost", null, result - num));
-        if (steps.Count > 0) Add(new Record(true, target, dealer, amount, result, steps));
+        if (steps.Count > 0) Add(new Record(true, target, dealer, amount, result, steps, phases));
     }
 
     // === 取り出し =====================================================================
@@ -192,8 +193,14 @@ internal static class ModifierLog
             if (idx < 0) return (null, hp);
             var dmg = recs[idx];
             scope.Used.Add(dmg);
+            // CreatureCmd.Damage は、演出のための試算と本番で、同じ対象の HP 減少補正を 2 回計算する。
+            // 同じ段階の記録は、本番の計算である最後のものだけを使う。
             for (int i = idx + 1; i < recs.Count && recs[i].IsHpLost; i++)
-                if (ReferenceEquals(recs[i].Target, hpTarget)) hp.Add(recs[i]);
+            {
+                if (!ReferenceEquals(recs[i].Target, hpTarget)) continue;
+                hp.RemoveAll(r => r.Phases == recs[i].Phases);
+                hp.Add(recs[i]);
+            }
             return (dmg, hp);
         }
     }

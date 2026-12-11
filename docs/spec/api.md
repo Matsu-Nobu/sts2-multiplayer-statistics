@@ -77,7 +77,7 @@ mod ⇄ バックエンド ⇄ WebUI の HTTP API 仕様。**現在実装され�
   "character_id":  "IRONCLAD",          // optional（後で run_start イベントで送ってもよい）
   "ascension":     5,                    // optional
   "seed":          "1234567890",         // optional
-  "game_version":  "v0.113.1"            // optional（ゲームのフォルダの release_info.json の version）
+  "game_version":  "v0.113.1"            // optional（ゲームのバージョン。ModHelper.GetGameVersion()）
 }
 ```
 
