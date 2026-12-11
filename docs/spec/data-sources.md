@@ -24,7 +24,7 @@ web 側で重複除去が必要になったら、それはソースの選び方�
 | 戦闘の外でカードを選ぶ画面を開いた時点の状態 | `CardSelectCmd` の各メソッド (`FromDeckForUpgrade`・`FromDeckForRemoval`・`FromDeckForTransformation`・`FromDeckForEnchantment`・`FromDeckGeneric`・`FromSimpleGrid`・`FromSimpleGridForRewards`・`FromChooseACardScreen`) の Prefix で画面の目的 (一番外のメソッド名、`source` 引数、エンチャント) を覚え、Postfix で消す。async のメソッドは最初の await で戻り、画面はそれより前に開く。選択肢は、画面を作る関数 (`NDeckUpgradeSelectScreen.ShowScreen`・`NDeckTransformSelectScreen.ShowScreen`・`NDeckEnchantSelectScreen.ShowScreen`・`NDeckCardSelectScreen.Create`・`NSimpleCardSelectScreen.Create`・`NChooseACardSelectionScreen.ShowScreen`) の Prefix で受け取る。戦闘中 (`CombatManager.IsInProgress`) は送らない。鍛えたあとのカードは `ClonePreservingMutability` で複製して `UpgradeInternal` で強化したもの | `card_select_offered` |
 | カード報酬と同じ画面の報酬 | `RewardsSet.Offer()` の Prefix で、プレイヤーごとに最後に提示した `RewardsSet` を覚える。カード報酬がその `Rewards` に入っていれば、`Rewards` を並び順に送る (`taken` は `SuccessfullySelected`)。入っていなければ (イベントがカード報酬だけを直接開いたとき)、そのカード報酬だけを送る | `card_reward_offered.rewards` |
 | ショップの値段 | `MerchantCardEntry / MerchantPotionEntry / MerchantRelicEntry / MerchantCardRemovalEntry` の `OnTryPurchaseInternal(MerchantInventory, bool)` の Postfix (v0.113.0 で確認。それより前の名前は `OnTryPurchase`)。v0.113.0 では **購入処理が全員の PC で実行される** (`MerchantSynchronizer.PurchaseLocalEntry` が購入を全員に送信し、受け取った PC も `MerchantEntry.OnTryPurchaseUnsynchronized` を実行する) ので、全プレイヤーの購入が取れる | `item_purchased` |
-| ゲームのバージョン | ゲームの実行ファイルと同じフォルダの `release_info.json` の `version` (例 `v0.113.1`)。セッションを作るときに 1 回読む | `POST /sessions` の `game_version` |
+| ゲームのバージョン | ゲームが mod に公開している `ModHelper.GetGameVersion()` (例 `v0.115.0`)。ゲームのフォルダの `release_info.json` の `version` と同じ値。セッションを作るときに読む | `POST /sessions` の `game_version` |
 | ラン終了 | `RunManager.OnEnded(bool isVictory)` の Postfix (最初の 1 回だけ)。放棄は `RunManager.IsAbandoned` | `run_end` |
 | メニューからの放棄 | `RunHistoryUtilities.CreateRunHistoryEntry(run, victory, isAbandoned, platformType)` の Postfix。`isAbandoned` が true で、ランを読み込んでいない (`RunManager.IsInProgress` が false) ときだけ。手元に保存したセッション (自分の Steam ID とシードで引く) があれば、そのセッションに送る。`final_floor` はセーブの階の数、`final_hp` はセーブの各プレイヤーの `CurrentHp`、`badges` は全員空 | `run_end` (`abandoned`) |
 | ラン終了直前の HP | `RunManager.WinRun()` / `RunManager.Abandon()` の Prefix (この後ゲームが全員を倒すため) | `run_end.final_hp` |
@@ -33,7 +33,7 @@ web 側で重複除去が必要になったら、それはソースの選び方�
 
 ### セーブデータの履歴の取り込み
 
-ゲームは、ランが終わるたびに、そのランの記録を履歴ファイル (`saves/history/{開始時刻}.run`、型は `RunHistory`) に保存する。履歴ファイルの `MapPointHistory` は、ゲーム中の階ごとの記録と同じ型 (`MapPointHistoryEntry`) である。mod は、BaseLib の mod 設定画面の「セーブデータを送る」のボタンが押されたときだけ、履歴ファイルを読んでサーバに送る。BaseLib が読み込まれていないときは、このボタンを出さない。
+ゲームは、ランが終わるたびに、そのランの記録を履歴ファイル (`saves/history/{開始時刻}.run`、型は `RunHistory`) に保存する。履歴ファイルの `MapPointHistory` は、ゲーム中の階ごとの記録と同じ型 (`MapPointHistoryEntry`) である。mod は、BaseLib の mod 設定画面の「セーブデータを送る」のボタンが押されたときだけ、履歴ファイルを読んでサーバに送る。BaseLib はこの mod の依存で、ゲームは BaseLib が無いとこの mod を読み込まない。ボタンを置く DLL (`StsStatsBaseLib.dll`) は、マニフェストの `extra_dlls` に書いてゲームに読み込ませる。
 
 | 何 | 正規ソース | 送る先 |
 |---|---|---|
@@ -59,7 +59,7 @@ web 側で重複除去が必要になったら、それはソースの選び方�
 | ターン区切り | `Hook.AfterSideTurnEnd(side=Player)` | (送信の区切り。`turn_number` を進める) |
 | 与ダメ・被ダメ | `Hook.AfterDamageGiven` 1 か所。受けた側が敵なら与ダメ、プレイヤーなら被ダメ (致死の一撃も呼ばれる) | `damage_dealt` / `damage_received` |
 | ダメージ補正の内訳 (補正 1 つずつ) | `Hook.ModifyDamage` の Postfix で、返された「値を変えたモデル」に同じ引数で補正計算をもう一度させる。**`CreatureCmd.Damage` の実行中だけ記録する**。実行中かどうかは、`Damage` のすべての多重定義が最後に呼ぶ `Damage(PlayerChoiceContext, IEnumerable<DamageTargetData>, decimal, ValueProp, Creature, CardModel, CardPlay, ModifyDamageHookType)` (v0.113.0 で確認) の Prefix / Postfix で区切る (攻撃予告 `AttackIntent`・カード表示 `DamageVar` も同じ Hook を呼ぶため)。`Damage` は全対象の補正計算を先に済ませてから、対象ごとに `AfterDamageGiven` を呼ぶ。そのため `AfterDamageGiven` では、`DamageResult.OriginalTarget` (攻撃が本来狙った相手) と攻撃者が同じで、まだ使っていない記録を 1 つ使う。記録を使うのは event を送るときだけにする (オスティが受けた分のように送らない結果で、本人の分の記録を使い切らないため) | `damage_dealt.modifications` / `damage_received.modifications` |
-| HP 減少補正の内訳 (バッファー・霊体等) | `Hook.ModifyHpLost` の Postfix (同上)。ダメージ補正の記録の後から次のダメージ補正の記録の前までにある、被ダメを受けたプレイヤーへの記録を使う | `damage_received.modifications` (`hp_lost`) |
+| HP 減少補正の内訳 (バッファー・霊体等) | `Hook.ModifyHpLost` の Postfix (同上)。ダメージ補正の記録の後から次のダメージ補正の記録の前までにある、被ダメを受けたプレイヤーへの記録を使う。同じ段階の記録が 2 つあるときは最後のものを使う。ダメージの表示のための計算 (`DamagePreviewTiming` が `None` でないもの) は記録しない | `damage_received.modifications` (`hp_lost`) |
 | 誰のブロックが残っているか | `Hook.AfterBlockGained` で付けた人ごとに積み、被弾時に防いだ量を残量の比で消費、`Hook.AfterBlockCleared` で消す | `damage_received.block_sources` |
 | Doom による撃破 | Doom 実行中 (「誰の行為か」) の `Hook.AfterCurrentHpChanged` で敵の HP が減ったとき | `damage_dealt` (`is_doom_kill: true`) |
 | ブロック | `Hook.AfterBlockGained` | `block_gained` |
@@ -181,6 +181,7 @@ mod は `NetId == 1` かつ (シングルプレイ または ホスト) のと�
 - `DamageResult` は `BlockedDamage` / `UnblockedDamage` / `OverkillDamage` / `WasTargetKilled` / `Receiver` / `OriginalTarget` (攻撃が本来狙った相手) を持つ。`TotalDamage` は `BlockedDamage + UnblockedDamage` で、超過分を含まない。
 - ネクロバインダーへのダメージがオスティに移るとき、補正計算は本来の相手 (プレイヤー) で行われ、結果はオスティの分とプレイヤーの分に分かれる。
 - `Hook.ModifyDamage` の計算順は、カードのエンチャント → 足し算 (`ModifyDamageAdditive`) → 掛け算 (`ModifyDamageMultiplicative` → `ModifyDamageMultiplicativeLate`) → 上限 (`ModifyDamageCap`)。結果は 0 未満にならない。
+- `CreatureCmd.Damage` は対象ごとに、演出のための試算と本番で、HP の減少の計算 (`Hook.ModifyHpLost` を含む) を 2 回行う。どちらも `DamagePreviewTiming.None` で呼ぶ。手札や毒のダメージの表示も同じ計算を `Immediate` や `Poison` で呼ぶ。
 - `Hook.ModifyHpLost` の段階は `BeforeOsty` (`ModifyHpLostBeforeOsty` → `…Late`) と `AfterOsty` (`ModifyHpLostAfterOsty` → `…Late`)。`HpLossHookPhase.BeforeWuppy` を受け取る補正の関数はゲームに無い。
 
 ### カードの無いダメージ
